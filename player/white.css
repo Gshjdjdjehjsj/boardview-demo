@@ -47,9 +47,6 @@ button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke
 .pichead { min-height: 36px; padding: 3px 1px; font-size: 13px; font-weight: 650; gap: 6px; }
 .pichead .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
 .pichead .orig { background: #87929e; }
-.pichead .grow { min-width: 0; }
-.pichead small { max-width: 59%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; font-weight: 500; }
-.pichead #readout { flex-shrink: 0; }
 .canvasbg, .closeup canvas { overflow: hidden; border-radius: 6px; background: #f2f3f4; }
 .canvasbg canvas, .closeup canvas { display: block; width: 100%; object-fit: contain; }
 .canvasbg canvas { aspect-ratio: 16 / 9; }
@@ -106,8 +103,6 @@ dialog h3, dialog p { margin-top: 8px; }
   .sample-tabs { gap: 1px; }
   .sample-tabs button, .inside-upload { padding-inline: 6px; }
   .pichead { font-size: 11px; min-height: 31px; }
-  .pichead small { max-width: 50%; font-size: 9px; }
-  .pichead #reviewState { display: none; }
   .tools, .quick, .livecontrol { gap: 5px; }
   .mode button { padding-inline: 5px; font-size: 11px; }
   .closeup { margin-top: 6px; }

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>BoardView · 四窗板书</title>
-    <link rel="stylesheet" href="./white.css?v=four-panels">
+    <link rel="stylesheet" href="./white.css?v=panel-labels">
   </head>
   <body>
     <svg style="display: none" xmlns="http://www.w3.org/2000/svg">
@@ -52,26 +52,22 @@
         <div class="views">
           <div class="pic rawWrap">
             <div class="row pichead">
-              <span class="dot orig"></span>输入画面<span class="grow"></span
-              ><small id="clipName">AccessMath</small>
+              <span class="dot orig"></span>主画面
             </div>
-            <div class="canvasbg"><canvas id="raw" aria-label="输入画面" width="960" height="540"></canvas></div>
+            <div class="canvasbg"><canvas id="raw" aria-label="主画面" width="960" height="540"></canvas></div>
             <div class="closeup">
-              <p>原画特写</p>
-              <canvas id="rawLoupe" aria-label="原画同步放大区域" width="880" height="200"></canvas>
+              <p>主特写</p>
+              <canvas id="rawLoupe" aria-label="主特写" width="880" height="200"></canvas>
             </div>
           </div>
           <div class="pic">
             <div class="row pichead">
-              <span class="dot"></span><span id="modeLabel" class="clean">还原板书</span
-              ><span class="grow"></span
-              ><small id="reviewState" hidden><span id="reviewText">追踪板书</span></small
-              ><small class="led" id="readout">模型准备中</small>
+              <span class="dot"></span>优化画面
             </div>
-            <div class="canvasbg"><canvas id="result" aria-label="还原板书" width="960" height="540"></canvas></div>
+            <div class="canvasbg"><canvas id="result" aria-label="优化画面" width="960" height="540"></canvas></div>
             <div class="closeup">
-              <p>板书特写</p>
-              <canvas id="resultLoupe" aria-label="板书同步放大区域" width="880" height="200"></canvas>
+              <p>优化特写</p>
+              <canvas id="resultLoupe" aria-label="优化特写" width="880" height="200"></canvas>
             </div>
           </div>
         </div>
@@ -9817,6 +9813,6 @@ const handHolds = [
 ];
 
     </script>
-    <script src="./player.js?v=four-panels"></script>
+    <script src="./player.js?v=panel-labels"></script>
   </body>
 </html>

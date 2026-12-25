@@ -6,8 +6,8 @@
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#ffffff">
   <title>BoardView · 板书课堂</title>
-  <link rel="stylesheet" href="./style.css?v=four-panels">
-  <script src="./app.js?v=four-panels" type="module"></script>
+  <link rel="stylesheet" href="./style.css?v=panel-labels">
+  <script src="./app.js?v=panel-labels" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -34,11 +34,10 @@
               <button id="record-tab" type="button" aria-pressed="true">课堂录像</button>
               <button id="live-tab" type="button" aria-pressed="false">实时页面</button>
             </div>
-            <span class="file-title" id="source-name">线性代数 · 实录板书</span>
           </div>
 
           <div id="record-screen" class="screen">
-            <iframe id="board-player" class="board-player" title="BoardView 四窗同步板书" src="./player/index.html?v=four-panels" allow="fullscreen; camera"></iframe>
+            <iframe id="board-player" class="board-player" title="BoardView 四窗同步板书" src="./player/index.html?v=panel-labels" allow="fullscreen; camera"></iframe>
           </div>
 
           <div id="live-screen" class="screen" hidden>

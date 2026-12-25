@@ -14,11 +14,11 @@
     ictx = context(sampleCanvas, true),
     bctx = context(restored);
   const clips = {
-    blocked: ['../classroom-original.mp4', '遮住笔头 · 0 和 3'],
-    matrix: ['./samples/matrix.mp4', '自然遮挡 · 0 和 3'],
-    gesture: ['./samples/gesture.mp4', '模拟遮挡 · 0 和 3'],
-    lesson: ['./samples/lesson.mp4', 'AccessMath · 第 1 讲'],
-    demo: ['./samples/write.mp4', '红笔 · AccessMath'],
+    blocked: '../classroom-original.mp4',
+    matrix: './samples/matrix.mp4',
+    gesture: './samples/gesture.mp4',
+    lesson: './samples/lesson.mp4',
+    demo: './samples/write.mp4',
   };
   let model = null,
     core = null,
@@ -44,9 +44,7 @@
     lastMedia = -1;
   const policies = ['adaptive', 'relaxed', 'symmetric', 'temporal'];
   let boardArea = null, corners = null;
-  let lastRate = 0,
-    ticks = 0,
-    w = 0,
+  let w = 0,
     h = 0,
     busy = false,
     lastUI = 0;
@@ -61,27 +59,7 @@
     lastUI = now;
     const adaptive = mode === 'adaptive';
     $('pendingStat').hidden = !adaptive;
-    $('reviewState').hidden = !adaptive;
     if (adaptive) {
-      const cls =
-        lastKey === Infinity
-          ? 'disabled'
-          : detectorBusy
-            ? 'reviewing'
-            : stats.pending
-              ? 'pending'
-              : 'active';
-      $('reviewState').dataset.state = cls;
-      write(
-        'reviewText',
-        cls === 'disabled'
-          ? '复核不可用'
-          : cls === 'reviewing'
-            ? '正在复核'
-            : cls === 'pending'
-              ? '暂存旧字'
-              : '追踪板书',
-      );
       write('pending', stats.pending + ' 格');
       $('pendingStat').classList.toggle('waiting', stats.pending > 0);
     }
@@ -140,16 +118,6 @@
   function render() {
     const percent = holding ? 100 : Number($('opacity').value);
     write('val', percent + '%');
-    write(
-      'modeLabel',
-      percent === 100
-        ? '原始画面'
-        : percent === 0
-          ? '还原板书'
-          : mode === 'adaptive' && $('soft').checked
-            ? '虚化人物'
-            : '半透明对照',
-    );
     for (const b of document.querySelectorAll('[data-alpha]'))
       b.classList.toggle('on', Number(b.dataset.alpha) === percent);
     if (!board || !board.frame || !follow) return;
@@ -423,9 +391,6 @@
     video.playbackRate = stream ? 1 : Number($('speed').value);
     $('soft').disabled = mode !== 'adaptive';
     $('coverage').textContent = '正在建立板书记忆…';
-    $('readout').textContent = '分析首帧…';
-    lastRate = performance.now();
-    ticks = 0;
     prevTime = -1;
     lastUI = 0;
     updateStats(true);
@@ -477,13 +442,11 @@
     markState(false);
     preview = null;
     $('hold').classList.remove('holding');
-    $('reviewState').hidden = true;
     write('coverage', '等待新画面');
     write('frames', '0 帧');
     write('calls', '0 次');
     write('area', '—');
     write('pending', '0 格');
-    write('readout', '准备中');
     for (const c of [rctx, octx, rzoom, ozoom]) c.clearRect(0, 0, c.canvas.width, c.canvas.height);
     video.removeAttribute('src');
     video.load();
@@ -529,11 +492,7 @@
   video.addEventListener('ended', async () => {
     progress(video.duration);
     pause();
-    if (stats && playbackMs > 0) {
-      stats.active_ms = playbackMs;
-      $('readout').textContent =
-        '分析均速 ' + ((1000 * stats.frames) / playbackMs).toFixed(1) + ' 帧/秒';
-    }
+    if (stats && playbackMs > 0) stats.active_ms = playbackMs;
     // A recent detector result may still be in flight at the end of a short clip.
     // Recheck the last displayed image once without counting an extra playback frame.
     if (follow) {
@@ -636,15 +595,7 @@
     stats.point = follow.point?.t === t ? [follow.point.x, follow.point.y] : null;
     prevTime = t;
     render();
-    const ms = performance.now();
-    stats.ms += ms - start;
-    ticks++;
-    if (ms - lastRate > 850 || board.frame === 1) {
-      $('readout').textContent =
-        board.frame === 1 ? '第 1 帧' : ((ticks * 1000) / (ms - lastRate)).toFixed(1) + ' 帧/秒';
-      lastRate = ms;
-      ticks = 0;
-    }
+    stats.ms += performance.now() - start;
     coverage(met);
     updateStats(board.frame === 1 || !playing);
     return met;
@@ -714,8 +665,6 @@
       if (playbackStart === null) playbackStart = performance.now();
       playing = true;
       icon(true);
-      lastRate = performance.now();
-      ticks = 0;
       schedule();
     } catch (e) {
       if (gen === token) note('请点击播放按钮继续。');
@@ -779,7 +728,6 @@
     );
     note(kind === 'camera' ? '等待摄像头授权…' : '正在读取首帧，建立板书记忆…');
     try {
-      let name;
       if (kind === 'camera') {
         if (!navigator.mediaDevices?.getUserMedia)
           throw Error('当前浏览器未开放摄像头，请使用 Chrome 或 Edge，或打开本地视频。');
@@ -797,7 +745,6 @@
         }
         stream = s;
         $('camText').textContent = '关摄像头';
-        name = '本地摄像头';
         video.srcObject = stream;
         await video.play();
         if (gen !== token) return;
@@ -808,19 +755,14 @@
           }
         };
       } else {
-        if (clips[kind]) {
-          const [url, title] = clips[kind];
-          video.src = url;
-          name = title;
-        } else {
+        if (clips[kind]) video.src = clips[kind];
+        else {
           localURL = URL.createObjectURL(file);
           video.src = localURL;
-          name = file.name;
         }
         video.load();
       }
-      $('clipName').textContent = name;
-      document.dispatchEvent(new CustomEvent('boardview:clip', { detail: { title: name, matrix } }));
+      document.dispatchEvent(new CustomEvent('boardview:clip', { detail: { matrix } }));
       await awaitFrame(gen);
       if (gen !== token) return;
 
@@ -877,7 +819,6 @@
   $('cam').onclick = () => {
     if (stream) {
       stop();
-      $('readout').textContent = '已停止';
       note('摄像头已关闭，可打开视频或重新开始。');
     } else open('camera');
   };
@@ -1039,9 +980,6 @@
     openFile: () => $('open').click(),
     get isReady() { return ready; },
   };
-  if (window.parent !== window) {
-    $('open').hidden = true;
-    $('clipName').hidden = true;
-  }
+  if (window.parent !== window) $('open').hidden = true;
   init();
 })();

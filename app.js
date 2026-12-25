@@ -4,7 +4,7 @@ import { streamDemo } from './demo-service.js?v=four-panels';
 const $ = id => document.getElementById(id);
 const frame = $('board-player');
 const sampleNotes = '老师在白板上补写增广矩阵。竖线左边是未知数的系数，右边是常数。片末左侧矩阵表示 x = 1、y = 3。';
-let record = { title: '线性代数 · 实录板书', matrix: true };
+let matrixSample = true;
 let current = 'record';
 let context = { notes: '', file: '', cues: [] };
 let shownPage = '', attachment = null, request = null;
@@ -16,10 +16,9 @@ function connectPlayer() {
   sourceVideo = player.getElementById('input');
   $('open-video').disabled = false;
   player.addEventListener('boardview:clip', ({ detail }) => {
-    record = detail;
+    matrixSample = detail.matrix;
     context = { notes: '', file: '', cues: [] };
     showAttachment(null);
-    if (current === 'record') $('source-name').textContent = record.title;
     showContext();
   });
   sourceVideo.addEventListener('timeupdate', () => { if (current === 'record' && context.cues.length) showContext(); });
@@ -45,7 +44,7 @@ function currentText() {
     ? context.cues.filter(cue => cue.start <= time && cue.end >= time - 90)
       .slice(-12).map(cue => '[' + stamp(cue.start) + '] ' + cue.text).join('\n')
     : '';
-  return [context.notes, timed, current === 'record' && record.matrix ? sampleNotes : '']
+  return [context.notes, timed, current === 'record' && matrixSample ? sampleNotes : '']
     .filter(Boolean).join('\n').slice(-4800);
 }
 
@@ -65,7 +64,6 @@ function selectSource(next) {
   $('live-tab').setAttribute('aria-pressed', String(!isRecord));
   $('record-screen').hidden = !isRecord;
   $('live-screen').hidden = isRecord;
-  $('source-name').textContent = isRecord ? record.title : '外部课堂';
   $('snapshot').disabled = !isRecord;
   if (!isRecord) frame.contentWindow?.boardViewPlayer?.pause();
   showContext();
@@ -180,7 +178,7 @@ async function sendQuestion(event) {
   setAsking(true);
   const shot = attachment;
   const payload = {
-    question, notes: currentText(), sample: current === 'record' && record.matrix,
+    question, notes: currentText(), sample: current === 'record' && matrixSample,
   };
   input.value = '';
   showAttachment(null);
