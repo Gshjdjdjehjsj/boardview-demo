@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <meta name="theme-color" content="#f5f2eb">
+  <meta name="theme-color" content="#ffffff">
   <title>BoardView · 板书课堂</title>
-  <link rel="stylesheet" href="./style.css">
-  <script src="./app.js?v=classroom-output" type="module"></script>
+  <link rel="stylesheet" href="./style.css?v=four-panels">
+  <script src="./app.js?v=four-panels" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -23,8 +23,7 @@
   <main class="workspace">
     <div class="intro">
       <h1>课堂工作台</h1>
-      <button id="open-video" class="primary-button" type="button"><svg viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5"/></svg>导入录像</button>
-      <input id="video-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+      <button id="open-video" class="primary-button" type="button" disabled><svg viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5"/></svg>导入录像</button>
     </div>
 
     <div class="layout">
@@ -39,19 +38,7 @@
           </div>
 
           <div id="record-screen" class="screen">
-            <div class="video-box">
-              <video id="video" src="./classroom-original.mp4" poster="./classroom-poster.jpg" preload="metadata" playsinline controls></video>
-              <button id="play-overlay" class="play" type="button" aria-label="播放课堂录像"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 4.8v14.4L20 12z"/></svg></button>
-              <span id="video-view-label" class="screen-tag">原始画面</span>
-            </div>
-            <div class="screen-footer">
-              <div class="switch small-switch" aria-label="原片与板书恢复">
-                <button id="original-view" type="button" aria-pressed="true">原片</button>
-                <button id="restore-view" type="button" aria-pressed="false">恢复板书</button>
-              </div>
-              <span id="processing" class="fine" role="status">原片与 D 模式输出 · 约 8 秒</span>
-              <button class="mini-link" id="download-video" type="button" hidden>下载板书视频</button>
-            </div>
+            <iframe id="board-player" class="board-player" title="BoardView 四窗同步板书" src="./player/index.html?v=four-panels" allow="fullscreen; camera"></iframe>
           </div>
 
           <div id="live-screen" class="screen" hidden>
@@ -141,8 +128,8 @@
     <form method="dialog" id="settings-form">
       <div class="section-bar"><h2>课堂设置</h2><button value="cancel" class="icon-button" type="submit" aria-label="关闭" formnovalidate>×</button></div>
       <p id="settings-provider" class="fine">正在读取答疑服务状态…</p>
-      <p>这是公开演示版。可以播放原片、查看已有的板书恢复结果、导入课堂资料和体验示例答疑。</p>
-      <p>自定义录像恢复、实时字幕推送和 DeepSeek 问答由服务器版提供。</p>
+      <p>四窗播放器使用原项目的板书恢复算法，在浏览器处理录像。可导入本地录像和字幕，也可用板书截图体验示例答疑。</p>
+      <p>实时字幕推送和 DeepSeek 问答由服务器版提供。</p>
       <div class="dialog-actions"><button value="save" type="submit" class="primary-button">完成</button></div>
     </form>
   </dialog>

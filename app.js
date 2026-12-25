@@ -1,14 +1,38 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { streamDemo } from './demo-service.js?v=classroom-output';
+import { streamDemo } from './demo-service.js?v=four-panels';
 
 const $ = id => document.getElementById(id);
-const video = $('video');
-const demo = { url: './classroom-original.mp4', restored: './classroom-output.mp4', title: '线性代数 · 实录板书' };
+const frame = $('board-player');
 const sampleNotes = '老师在白板上补写增广矩阵。竖线左边是未知数的系数，右边是常数。片末左侧矩阵表示 x = 1、y = 3。';
-let record = { ...demo, file: null, view: 'original' };
+let record = { title: '线性代数 · 实录板书', matrix: true };
 let current = 'record';
 let context = { notes: '', file: '', cues: [] };
 let shownPage = '', attachment = null, request = null;
+let sourceVideo, playerLayout;
+
+function connectPlayer() {
+  const player = frame.contentDocument;
+  if (!player?.getElementById('input') || sourceVideo === player.getElementById('input')) return;
+  sourceVideo = player.getElementById('input');
+  $('open-video').disabled = false;
+  player.addEventListener('boardview:clip', ({ detail }) => {
+    record = detail;
+    context = { notes: '', file: '', cues: [] };
+    showAttachment(null);
+    if (current === 'record') $('source-name').textContent = record.title;
+    showContext();
+  });
+  sourceVideo.addEventListener('timeupdate', () => { if (current === 'record' && context.cues.length) showContext(); });
+  sourceVideo.addEventListener('play', () => {
+    if (current === 'live') frame.contentWindow.boardViewPlayer.pause();
+  });
+  playerLayout?.disconnect();
+  playerLayout = new ResizeObserver(() => {
+    const height = Math.ceil(player.body.getBoundingClientRect().height);
+    if (height > 0) frame.style.height = height + 'px';
+  });
+  playerLayout.observe(player.body);
+}
 
 function stamp(seconds) {
   const s = Math.floor(Math.max(0, seconds));
@@ -16,11 +40,12 @@ function stamp(seconds) {
 }
 
 function currentText() {
+  const time = sourceVideo?.currentTime || 0;
   const timed = current === 'record' && context.cues.length
-    ? context.cues.filter(cue => cue.start <= video.currentTime && cue.end >= video.currentTime - 90)
+    ? context.cues.filter(cue => cue.start <= time && cue.end >= time - 90)
       .slice(-12).map(cue => '[' + stamp(cue.start) + '] ' + cue.text).join('\n')
     : '';
-  return [context.notes, timed, current === 'record' && !record.file ? sampleNotes : '']
+  return [context.notes, timed, current === 'record' && record.matrix ? sampleNotes : '']
     .filter(Boolean).join('\n').slice(-4800);
 }
 
@@ -42,7 +67,7 @@ function selectSource(next) {
   $('live-screen').hidden = isRecord;
   $('source-name').textContent = isRecord ? record.title : '外部课堂';
   $('snapshot').disabled = !isRecord;
-  if (!isRecord) video.pause();
+  if (!isRecord) frame.contentWindow?.boardViewPlayer?.pause();
   showContext();
 }
 
@@ -100,23 +125,6 @@ function parseSubtitles(raw) {
   return cues.sort((a, b) => a.start - b.start);
 }
 
-async function view(which) {
-  const url = which === 'restored' ? record.restored : record.url;
-  if (!url || which === record.view) return;
-  const time = video.currentTime, active = !video.paused;
-  record.view = which;
-  $('video-view-label').textContent = which === 'restored' ? '恢复板书' : '原始画面';
-  $('original-view').setAttribute('aria-pressed', String(which === 'original'));
-  $('restore-view').setAttribute('aria-pressed', String(which === 'restored'));
-  $('download-video').hidden = which !== 'restored';
-  video.addEventListener('loadedmetadata', () => {
-    if (video.src !== new URL(url, location.href).href) return;
-    video.currentTime = Math.min(time, Math.max(0, video.duration - 0.1));
-    if (active) video.play().catch(() => {});
-  }, { once: true });
-  video.src = url;
-}
-
 function showAttachment(image) {
   attachment = image;
   $('attachment').hidden = !image;
@@ -128,15 +136,12 @@ function showAttachment(image) {
 
 function capture() {
   if (current !== 'record') return;
-  if (video.readyState < 2 || !video.videoWidth) {
-    $('ask-status').textContent = '请先播放到要提问的画面。';
+  const board = frame.contentDocument?.getElementById('result');
+  if (!board || !frame.contentWindow?.boardViewPlayer?.isReady) {
+    $('ask-status').textContent = '板书画面准备好后即可截图。';
     return;
   }
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.min(1280, video.videoWidth);
-  canvas.height = Math.round(video.videoHeight * canvas.width / video.videoWidth);
-  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-  showAttachment({ data: canvas.toDataURL('image/jpeg', 0.76), time: video.currentTime });
+  showAttachment({ data: board.toDataURL('image/jpeg', 0.76), time: sourceVideo?.currentTime || 0 });
   $('ask-status').textContent = '截图仅用于界面演示，保留在当前浏览器。';
 }
 
@@ -175,7 +180,7 @@ async function sendQuestion(event) {
   setAsking(true);
   const shot = attachment;
   const payload = {
-    question, notes: currentText(), sample: current === 'record' && !record.file,
+    question, notes: currentText(), sample: current === 'record' && record.matrix,
   };
   input.value = '';
   showAttachment(null);
@@ -229,43 +234,12 @@ async function sendQuestion(event) {
 $('record-tab').onclick = () => selectSource('record');
 $('live-tab').onclick = () => selectSource('live');
 $('load-live').onclick = () => { if (applyLivePage($('live-url').value)) $('live-status').textContent = shownPage ? '页面空白时可在新标签打开' : '公开演示支持嵌入课堂页面'; };
-$('open-video').onclick = () => $('video-file').click();
-$('video-file').onchange = event => {
-  const file = event.target.files[0];
-  if (!file) return;
-  for (const url of [record.url, record.restored]) if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
-  record = { file, title: file.name, url: URL.createObjectURL(file), restored: null, view: 'original' };
-  context = { notes: '', file: '', cues: [] };
-  showAttachment(null);
-  video.removeAttribute('poster');
-  video.src = record.url;
-  $('original-view').setAttribute('aria-pressed', 'true');
-  $('restore-view').setAttribute('aria-pressed', 'false');
-  $('restore-view').disabled = true;
-  $('video-view-label').textContent = '原始画面';
-  $('processing').textContent = '自定义录像恢复请使用服务器版';
-  $('download-video').hidden = true;
-  event.target.value = '';
+$('open-video').onclick = () => {
   selectSource('record');
+  frame.contentWindow?.boardViewPlayer?.openFile();
 };
-$('restore-view').onclick = () => view('restored');
-$('original-view').onclick = () => view('original');
-$('download-video').onclick = () => {
-  if (!record.restored) return;
-  const anchor = document.createElement('a');
-  anchor.href = record.restored;
-  anchor.download = 'BoardView-恢复板书.mp4';
-  anchor.click();
-};
-$('play-overlay').onclick = () => video.play().catch(() => { $('processing').textContent = '浏览器无法播放这个文件。'; });
-video.onplay = () => { $('play-overlay').hidden = true; };
-video.onpause = () => { $('play-overlay').hidden = false; };
-video.ontimeupdate = () => { if (current === 'record' && context.cues.length) showContext(); };
-video.onerror = () => {
-  $('processing').textContent = record.view === 'restored'
-    ? '浏览器无法预览结果，可下载视频查看。' : '浏览器无法播放这段录像。';
-  if (record.view === 'restored') $('download-video').hidden = false;
-};
+frame.addEventListener('load', connectPlayer);
+if (frame.contentWindow?.boardViewPlayer) connectPlayer();
 $('add-context').onclick = () => {
   $('notes').value = context.notes;
   $('sub-file').value = '';

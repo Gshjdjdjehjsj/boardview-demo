@@ -1,0 +1,16 @@
+人体分割模型
+
+assets/person.onnx 是 Ultralytics YOLO11n-seg 的 COCO 预训练权重导出文件，输入为 384 × 384。应用不重新训练模型，在 src/engine.js 中筛选 person 类别、去除重叠检测框并解码人物掩码。项目和模型适用 AGPL-3.0，全文见根目录 LICENSE.txt。
+
+原始权重 https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11n-seg.pt
+官方校验源 https://huggingface.co/Ultralytics/YOLO11/blob/8b8ac7d1fae7468f85dbf89670dd66f41f485aab/yolo11n-seg.pt
+模型与导出源码 https://github.com/ultralytics/ultralytics/tree/v8.3.187
+训练集 https://docs.ultralytics.com/datasets/segment/coco/
+
+原始权重 SHA-256
+55ed65c56c91713d23e8402371c6c49a6fd84f257f7dce452e8d70e41dcbe152
+
+包内 ONNX 的 SHA-256
+9ddc09f71ab4420e9465d150607e78e461c9b2600379c5de92e548b06ccc80af
+
+导出采用 FP32、opset 17、固定批次 1，未简化模型，未内置 NMS。工具和复现说明见 tools/README.md。不同导出环境可能生成不同的哈希值。

@@ -1,0 +1,114 @@
+:root {
+  color-scheme: light;
+  --ink: #192630;
+  --muted: #5b6673;
+  --navy: #1f3449;
+  --blue: #345c81;
+  --line: #e2e7ed;
+  --soft: #f5f7fa;
+  --blue-wash: #edf3f9;
+  font: 14px/1.5 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--ink);
+  background: #fff;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+h2, h3, p { margin: 0; }
+a { color: var(--blue); }
+button, select, input { font: inherit; accent-color: var(--blue); }
+button, select {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 31px; padding: 3px 9px; border: 1px solid var(--line);
+  border-radius: 5px; background: #fff; color: var(--navy); font-size: 12px; white-space: nowrap;
+}
+button { cursor: pointer; }
+button:hover, summary:hover { background: var(--soft); }
+button:disabled, select:disabled { opacity: .5; cursor: default; }
+:where(button, select, input, summary, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+button[aria-pressed="true"], .on, .sample-tabs .blind { background: var(--blue-wash); border-color: #cddded; color: #23476a; }
+button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.row { display: flex; align-items: center; gap: 8px; }
+.grow { flex: 1; }
+
+.player { padding: 0 16px 13px; }
+.sample-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0 3px; }
+.sample-tabs, .shortcut { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.sample-tabs button, .inside-upload { border-color: transparent; }
+.sample-tabs .blind { border-color: #d8e4f0; }
+.hint { margin-top: 7px; color: var(--muted); font-size: 12px; }
+.hint.bad { color: #a63730; }
+.screen { background: #fff; }
+.views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.single .views { grid-template-columns: minmax(0, 1fr); }
+.single .rawWrap, .lenses-off .closeup { display: none; }
+.pic { min-width: 0; }
+.pichead { min-height: 36px; padding: 3px 1px; font-size: 13px; font-weight: 650; gap: 6px; }
+.pichead .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); }
+.pichead .orig { background: #87929e; }
+.pichead .grow { min-width: 0; }
+.pichead small { max-width: 59%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 10px; font-weight: 500; }
+.pichead #readout { flex-shrink: 0; }
+.canvasbg, .closeup canvas { overflow: hidden; border-radius: 6px; background: #f2f3f4; }
+.canvasbg canvas, .closeup canvas { display: block; width: 100%; object-fit: contain; }
+.canvasbg canvas { aspect-ratio: 16 / 9; }
+.closeup { margin-top: 8px; }
+.closeup p { color: var(--muted); margin: 0 0 5px 1px; font-size: 11px; line-height: 1.25; }
+.closeup canvas { aspect-ratio: 4.4 / 1; }
+#raw, #result, .closeup canvas { cursor: zoom-in; }
+#screen.target #raw { cursor: crosshair; }
+.tools { min-height: 51px; flex-wrap: wrap; padding: 7px 0; }
+.tools .play { width: 34px; height: 34px; padding: 0; border-radius: 50%; background: var(--navy); border-color: var(--navy); color: white; }
+.tools .play:hover, button.primary:hover { background: var(--blue); }
+#replay, #fs { width: 32px; padding: 0; }
+.nums { color: var(--muted); white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+.track { flex: 1 1 25px; min-width: 25px; height: 4px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.track span { display: block; width: 0; height: 100%; background: var(--blue); }
+.mode { gap: 3px; }
+
+.livecontrol, .quick, .source-options, .controls .btnrow, .choices, .metrics, .note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.livecontrol, .quick { border-top: 1px solid var(--line); padding: 8px 0; }
+.sliders { flex: 1 1 158px; min-width: 0; }
+.sliders input { flex: 1; min-width: 48px; max-width: 180px; }
+.livecontrol label, .livecontrol output, .quick label, .quick span, .explain { font-size: 12px; color: var(--muted); }
+.livecontrol output { min-width: 33px; }
+.quick label, .softcheck { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.quick input, .softcheck input { margin: 0; }
+.quick button, .shortcut button { min-height: 27px; }
+#tipLabel i { height: 2px; width: 10px; background: #ac554d; }
+#trailStatus:empty { display: none; }
+#hold.holding { background: var(--blue-wash); }
+.screen:fullscreen { overflow: auto; padding: 12px max(15px, 3vw); }
+.screen:fullscreen .views { width: min(100%, 1250px); margin-inline: auto; }
+.screen:fullscreen .canvasbg canvas { max-height: 58vh; }
+
+.more { border-top: 1px solid var(--line); padding-top: 6px; }
+summary { cursor: pointer; border-radius: 4px; padding: 5px 2px; color: var(--muted); font-size: 12px; }
+.source-options, .controls, .performance, .note { margin-top: 9px; }
+.explain { margin-bottom: 7px; }
+.choices { margin-bottom: 8px; }
+.choices span, .note, .stat { color: var(--muted); font-size: 11px; }
+.stat { border-radius: 4px; padding: 4px 7px; background: var(--soft); }
+.stat strong { margin-left: 5px; color: var(--navy); }
+button.primary { color: #fff; background: var(--navy); border-color: var(--navy); }
+dialog { width: min(640px, calc(100% - 24px)); max-height: 85vh; background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 9px; overflow: auto; padding: 16px; }
+dialog::backdrop { background: #25344774; }
+dialog h3, dialog p { margin-top: 8px; }
+#trial canvas { display: block; width: 100%; height: auto; }
+#trial .row { flex-wrap: wrap; margin-top: 7px; }
+#drag { position: fixed; inset: 8px; display: grid; place-items: center; background: #edf3f9ed; border: 2px dashed var(--blue); border-radius: 8px; z-index: 1; pointer-events: none; }
+
+@media (max-width: 560px) {
+  .player { padding-inline: 9px; }
+  .views { gap: 6px; }
+  .sample-bar { padding-top: 7px; }
+  .sample-tabs { gap: 1px; }
+  .sample-tabs button, .inside-upload { padding-inline: 6px; }
+  .pichead { font-size: 11px; min-height: 31px; }
+  .pichead small { max-width: 50%; font-size: 9px; }
+  .pichead #reviewState { display: none; }
+  .tools, .quick, .livecontrol { gap: 5px; }
+  .mode button { padding-inline: 5px; font-size: 11px; }
+  .closeup { margin-top: 6px; }
+}

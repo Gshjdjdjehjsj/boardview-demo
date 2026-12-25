@@ -1,0 +1,11 @@
+本浏览器识别模块使用微软 ONNX Runtime Web 1.22.0（MIT）及其 WebAssembly CPU 单线程后端。运行时采用内嵌脚本及内存 Blob URL，不依赖站点或 CDN，也不上传用户的视频帧。适用于支持 WebAssembly SIMD、DecompressionStream 及 ES 模块的新版 Chromium 浏览器。
+
+官方软件包 https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.22.0.tgz
+SHA-512（Base64） Ud/+EBo6mhuaQWt/OjaOk0iNWjXqJoeeMFr6xQEERZdIZH2OWpGzuujz7lfuOBjUa6TEE/sc4nb7Da5dNL34fg==
+源代码 https://github.com/microsoft/onnxruntime/tree/v1.22.0
+许可说明 https://github.com/microsoft/onnxruntime/blob/v1.22.0/LICENSE
+第三方声明 https://github.com/microsoft/onnxruntime/blob/v1.22.0/ThirdPartyNotices.txt
+
+随包的 assets/runtime.html 已内嵌运行库、许可与第三方声明。打开播放器的「使用说明」可查看全部声明。重建方法见 tools/README.md。
+
+src/engine.js 负责视频帧缩放与填边、RGB 归一化、人体类别筛选、非极大值抑制和掩码解码。检测阈值为 0.25，重叠框抑制的 IoU 阈值为 0.50，掩码概率阈值为 0.42。src/predictor.js 为当前模型传入尺寸 384。
