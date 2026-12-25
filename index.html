@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f5f2eb">
+  <title>BoardView · 板书课堂</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" type="module"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="./" aria-label="BoardView 首页">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="12" rx="1"/><path d="M8 9h8m-8 4h5m3 7H8"/></svg></span>
+        <span class="wordmark">BoardView</span><span class="brand-label">板书课堂</span>
+      </a>
+      <button id="settings-button" class="quiet-button settings-button" type="button" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.6"/><circle cx="15" cy="17" r="2.6"/></svg>设置</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <div class="intro">
+      <h1>课堂工作台</h1>
+      <button id="open-video" class="primary-button" type="button"><svg viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M4 15v5h16v-5"/></svg>导入录像</button>
+      <input id="video-file" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" hidden>
+    </div>
+
+    <div class="layout">
+      <div class="left">
+        <section class="panel screen-panel" aria-label="课堂画面">
+          <div class="panel-bar">
+            <div class="source-tabs" aria-label="课堂来源">
+              <button id="record-tab" type="button" aria-pressed="true">课堂录像</button>
+              <button id="live-tab" type="button" aria-pressed="false">实时页面</button>
+            </div>
+            <span class="file-title" id="source-name">线性代数 · 演示片段</span>
+          </div>
+
+          <div id="record-screen" class="screen">
+            <div class="video-box">
+              <video id="video" src="./demo.mp4" poster="./poster.jpg" preload="metadata" playsinline controls></video>
+              <button id="play-overlay" class="play" type="button" aria-label="播放课堂录像"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 4.8v14.4L20 12z"/></svg></button>
+              <span id="video-view-label" class="screen-tag">原始画面</span>
+            </div>
+            <div class="screen-footer">
+              <div class="switch small-switch" aria-label="原片与板书恢复">
+                <button id="original-view" type="button" aria-pressed="true">原片</button>
+                <button id="restore-view" type="button" aria-pressed="false">恢复板书</button>
+              </div>
+              <span id="processing" class="fine" role="status">合成课堂样片 · 约 10 秒</span>
+              <button class="mini-link" id="download-video" type="button" hidden>下载板书视频</button>
+            </div>
+          </div>
+
+          <div id="live-screen" class="screen" hidden>
+            <div class="live-controls">
+              <label class="sr-only" for="live-url">实时页面网址</label>
+              <input id="live-url" type="url" placeholder="输入课堂页面的 HTTPS 链接">
+              <button id="load-live" class="secondary-button" type="button">接入页面</button>
+            </div>
+            <div class="video-box" id="live-view">
+              <div class="live-placeholder" id="live-placeholder">
+                <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4m8.4.0a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14"/></svg></span>
+                <strong>接入课堂直播页面</strong>
+                <span>输入支持嵌入的课堂页面链接。</span>
+              </div>
+              <iframe id="live-frame" title="外部课堂" sandbox="allow-scripts allow-forms allow-presentation" allow="fullscreen" loading="lazy" referrerpolicy="no-referrer" hidden></iframe>
+            </div>
+            <div class="screen-footer">
+              <span id="live-status" class="fine" role="status">公开演示支持嵌入课堂页面</span>
+              <a id="open-live" class="mini-link" target="_blank" rel="noopener noreferrer" hidden>在新标签页打开</a>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel context-panel" aria-labelledby="context-heading">
+          <div class="section-bar">
+            <h2 id="context-heading">课堂资料</h2>
+            <button id="add-context" class="secondary-button" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>添加资料</button>
+          </div>
+          <div id="context-content" class="context-content"></div>
+          <p id="context-hint" class="context-hint fine" hidden></p>
+        </section>
+      </div>
+
+      <aside class="panel chat" aria-labelledby="chat-heading">
+        <div class="section-bar chat-bar">
+          <h2 id="chat-heading">随堂答疑</h2>
+          <div class="chat-actions">
+            <span id="api-status" class="service-status" role="status">演示模式</span>
+            <button id="clear-chat" class="quiet-button" type="button">新对话</button>
+          </div>
+        </div>
+        <div class="chat-scroll" id="chat-scroll">
+          <div class="welcome" id="welcome">
+            <h3>刚才哪一步没听懂？</h3>
+            <p>问一个概念，或附上板书，指出你卡住的步骤。</p>
+          </div>
+          <div id="messages" role="log" aria-live="polite" aria-relevant="additions"></div>
+        </div>
+        <div class="chat-bottom">
+          <div class="suggestions" aria-label="提问示例">
+            <button type="button" data-prompt="请解释什么是增广矩阵，并给我一个两元方程组的例子。">解释增广矩阵</button>
+            <button type="button" data-prompt="请根据当前课堂资料，把刚才的推导分成几步讲。">拆解当前推导</button>
+          </div>
+          <form id="question-form">
+            <div class="composer">
+              <label class="sr-only" for="question">输入课堂问题</label>
+              <textarea id="question" placeholder="输入你的课堂问题…" rows="2" maxlength="1200" required></textarea>
+              <div id="attachment" class="attachment" hidden>
+                <img id="attachment-image" alt="即将附上的板书截图">
+                <span id="attachment-name"></span><button id="remove-image" type="button" aria-label="移除截图">×</button>
+              </div>
+              <div class="composer-tools">
+                <button id="snapshot" class="quiet-button" type="button" title="截图只保留在当前浏览器"><svg viewBox="0 0 24 24"><path d="M8 6l1.5-2h5L16 6h4v13H4V6z"/><circle cx="12" cy="12" r="3.3"/></svg>附上板书</button>
+                <button id="send" class="send" type="submit" aria-label="发送问题">发送<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13m-5-5 5 5-5 5"/></svg></button>
+                <button id="stop" class="secondary-button" type="button" hidden>停止</button>
+              </div>
+            </div>
+          </form>
+          <p class="chat-foot" id="ask-status" role="status">示例回复 · 在浏览器内运行</p>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="context-dialog">
+    <form method="dialog" id="context-form">
+      <div class="section-bar"><h2>添加课堂资料</h2><button value="cancel" class="icon-button" type="submit" aria-label="关闭" formnovalidate>×</button></div>
+      <p>导入 SRT、VTT 或 TXT。带时间码的字幕会随录像进度选取。</p>
+      <label class="secondary-button file-button">选择字幕文件<input id="sub-file" class="sr-only" type="file" accept=".srt,.vtt,.txt"></label>
+      <label for="notes">也可以直接粘贴字幕或笔记</label>
+      <textarea id="notes" rows="7" maxlength="4800" placeholder="例如老师刚才把第二行减去第一行。"></textarea>
+      <div class="dialog-actions"><button value="clear" type="submit" class="quiet-button">清除资料</button><button value="save" type="submit" class="primary-button">保存资料</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="settings">
+    <form method="dialog" id="settings-form">
+      <div class="section-bar"><h2>课堂设置</h2><button value="cancel" class="icon-button" type="submit" aria-label="关闭" formnovalidate>×</button></div>
+      <p id="settings-provider" class="fine">正在读取答疑服务状态…</p>
+      <p>这是公开演示版。可以播放录像、查看合成板书的恢复对照、导入课堂资料和体验示例答疑。</p>
+      <p>自定义录像恢复、实时字幕推送和 DeepSeek 问答由服务器版提供。</p>
+      <div class="dialog-actions"><button value="save" type="submit" class="primary-button">完成</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
