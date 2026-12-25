@@ -1,6 +1,8 @@
 # BoardView 课堂工作台 · 公开演示
 
-在浏览器中体验课堂录像、板书对照、字幕或笔记导入，以及预设答疑的流式显示。内置静音样片和板书对照为此 Demo 制作的合成场景。导入的录像、字幕、板书截图和问题都留在浏览器。
+在浏览器中体验课堂录像、板书对照、字幕或笔记导入，以及预设答疑的流式显示。导入的录像、字幕、板书截图和问题都留在浏览器。
+
+演示使用 BoardView 原项目中的 `samples/blocked.mp4`。恢复画面直接取自已有 `result_D.mp4` 的板书侧，并转成浏览器可播放的 H.264。两段均为 226 帧，每秒 30 帧。静音课堂片段源自 [RIT AccessMath 第 1 讲第 3 段](https://www.cs.rit.edu/~accessmath/am_videos/lectures/Lecture_01/AccessMath_lecture_01_part_3.mp4)。
 
 实时页面支持嵌入允许被嵌入的 HTTPS 页面。自定义视频恢复、外部实时字幕推送和真实 DeepSeek 问答使用 BoardView 服务器版。
 

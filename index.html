@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#f5f2eb">
   <title>BoardView · 板书课堂</title>
   <link rel="stylesheet" href="./style.css">
-  <script src="./app.js" type="module"></script>
+  <script src="./app.js?v=classroom-output" type="module"></script>
 </head>
 <body>
   <header class="top">
@@ -35,12 +35,12 @@
               <button id="record-tab" type="button" aria-pressed="true">课堂录像</button>
               <button id="live-tab" type="button" aria-pressed="false">实时页面</button>
             </div>
-            <span class="file-title" id="source-name">线性代数 · 演示片段</span>
+            <span class="file-title" id="source-name">线性代数 · 实录板书</span>
           </div>
 
           <div id="record-screen" class="screen">
             <div class="video-box">
-              <video id="video" src="./demo.mp4" poster="./poster.jpg" preload="metadata" playsinline controls></video>
+              <video id="video" src="./classroom-original.mp4" poster="./classroom-poster.jpg" preload="metadata" playsinline controls></video>
               <button id="play-overlay" class="play" type="button" aria-label="播放课堂录像"><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M8 4.8v14.4L20 12z"/></svg></button>
               <span id="video-view-label" class="screen-tag">原始画面</span>
             </div>
@@ -49,7 +49,7 @@
                 <button id="original-view" type="button" aria-pressed="true">原片</button>
                 <button id="restore-view" type="button" aria-pressed="false">恢复板书</button>
               </div>
-              <span id="processing" class="fine" role="status">合成课堂样片 · 约 10 秒</span>
+              <span id="processing" class="fine" role="status">原片与 D 模式输出 · 约 8 秒</span>
               <button class="mini-link" id="download-video" type="button" hidden>下载板书视频</button>
             </div>
           </div>
@@ -141,7 +141,7 @@
     <form method="dialog" id="settings-form">
       <div class="section-bar"><h2>课堂设置</h2><button value="cancel" class="icon-button" type="submit" aria-label="关闭" formnovalidate>×</button></div>
       <p id="settings-provider" class="fine">正在读取答疑服务状态…</p>
-      <p>这是公开演示版。可以播放录像、查看合成板书的恢复对照、导入课堂资料和体验示例答疑。</p>
+      <p>这是公开演示版。可以播放原片、查看已有的板书恢复结果、导入课堂资料和体验示例答疑。</p>
       <p>自定义录像恢复、实时字幕推送和 DeepSeek 问答由服务器版提供。</p>
       <div class="dialog-actions"><button value="save" type="submit" class="primary-button">完成</button></div>
     </form>

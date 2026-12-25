@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { streamDemo } from './demo-service.js';
+import { streamDemo } from './demo-service.js?v=classroom-output';
 
 const $ = id => document.getElementById(id);
 const video = $('video');
-const demo = { url: './demo.mp4', restored: './restored.mp4', title: '线性代数 · 演示片段' };
-const sampleNotes = '本节将 x + y = 3、x − y = 1 写成增广矩阵。第二行减去第一行，得到 −2y = −2，再回代求 x。';
+const demo = { url: './classroom-original.mp4', restored: './classroom-output.mp4', title: '线性代数 · 实录板书' };
+const sampleNotes = '老师在白板上补写增广矩阵。竖线左边是未知数的系数，右边是常数。片末左侧矩阵表示 x = 1、y = 3。';
 let record = { ...demo, file: null, view: 'original' };
 let current = 'record';
 let context = { notes: '', file: '', cues: [] };
@@ -105,9 +105,10 @@ async function view(which) {
   if (!url || which === record.view) return;
   const time = video.currentTime, active = !video.paused;
   record.view = which;
-  $('video-view-label').textContent = which === 'restored' ? '板书恢复示意' : '原始画面';
+  $('video-view-label').textContent = which === 'restored' ? '恢复板书' : '原始画面';
   $('original-view').setAttribute('aria-pressed', String(which === 'original'));
   $('restore-view').setAttribute('aria-pressed', String(which === 'restored'));
+  $('download-video').hidden = which !== 'restored';
   video.addEventListener('loadedmetadata', () => {
     if (video.src !== new URL(url, location.href).href) return;
     video.currentTime = Math.min(time, Math.max(0, video.duration - 0.1));
