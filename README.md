@@ -1,17 +1,27 @@
-# BoardView 课堂工作台 · 公开演示
+# BoardView · 静态课堂
 
-四窗板书播放器来自原项目 `BoardView.html`。上排是主画面和优化画面，下排是同步放大的主特写和优化特写。播放、笔尖跟随、手势预补和 D 模式的分别确认在浏览器中执行。可以导入本地录像，或点击样片按钮切换实录素材。
+上排显示主画面与优化画面，下排同步放大相同位置。默认「完整课堂」从空白白板开始播放 6 分钟英语原声课。「常规课堂」原速展示约 7.53 秒的矩阵书写。「手势预补演示」将同一段加上遮挡，以 ¼ 倍速播放约 30 秒。红线表示暂时估计的笔迹，露出后按真迹校正。若慢放时听不到声音，可切换到 0.5 或 1 倍速。详见[样片说明](../BoardView/docs/clips.md)。
 
-右侧随堂答疑支持课堂笔记、字幕和板书截图，公开版以预设答案展示流式回复。导入的录像和课堂资料保留在浏览器。实时页面支持嵌入允许被嵌入的 HTTPS 页面。实时字幕推送和真实 DeepSeek 问答使用 BoardView 服务器版。
-
-## 源码与素材
-
-`player/` 包含原项目播放器、板书处理脚本和模型。页面端将原有的样片和模型拆为静态资源，四个绘制画布和恢复算法来自同一份原播放器。WASM 的 C 源码位于 `player/core/`，编译入口是 `player/tools/build_wasm.py`，模型来源见 `player/source/`。演示中的实拍课堂样片来自 [RIT AccessMath 第 1 讲](https://www.cs.rit.edu/~accessmath/am_videos/lectures/Lecture_01/)。
+点击或拖动进度条跳转，摄像头模式下禁用。选中进度条后，长课左右键每次移动 5 秒，配合 Shift 每次移动 1 秒，短演示每次移动 1 帧。Home 和 End 分别跳到开头与结尾。回退后保留聊天记录，课程小助手只参考当前时刻及之前的带时间资料和问答，无时间码的笔记始终可用。
 
 ## 本地预览
 
-在本目录中运行 `python3 -m http.server 8787`，然后打开 `http://127.0.0.1:8787/`。建议使用桌面 Chrome 或 Edge 体验浏览器内的模型推理。
+直接双击完整工程根目录的 [打开课堂.html](../打开课堂.html)。在右侧「课程小助手」粘贴自己的 DeepSeek API Key 并点「启用 AI」。密钥仅保存在当前页面的内存中，首次提问时验证。若浏览器限制直接连接，在 Windows 双击 [BoardView-Local.cmd](../BoardView-Local.cmd)，在新网页里重新输入密钥。以上步骤无需 Node.js 或 Python。
 
-## GitHub Pages
+开发时如需检查静态站点，可在装有 Python 的电脑上进入本目录，执行以下命令，再访问 [http://127.0.0.1:8787/](http://127.0.0.1:8787/)。
 
-站点使用相对路径，可直接从仓库的发布分支运行。详见 [GitHub Pages 发布设置](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)。
+```sh
+python -m http.server 8787 --bind 127.0.0.1
+```
+
+## 修改和发布
+
+课堂布局在本目录的 `index.html`、`style.css` 与 `app.js`。播放器来自 [BoardView/src](../BoardView/src/)。从完整工程根目录运行 `python BoardView/build.py`，同步更新离线课堂和这里的 `player/`。修改生成文件会在下次构建时被覆盖。
+
+[answers.js](answers.js) 负责回答中的文字、公式、表格和可点击时间段。显示层使用随包提供的 Marked 和 KaTeX，记录历史问答时保留原文。修改后可在工程根目录执行 `node BoardView/tests/check_answers.cjs` 复测排版。该测试使用 Node.js 22 或更高版本，无需另装 npm 包。
+
+在静态服务器上发布本目录内的全部文件，保留隐藏的 `.nojekyll`、`vendor/` 目录、样片及模型。发布前请确认[素材授权与许可](../BoardView/docs/sources.md)。完整工程中的双击入口仅供本地使用。
+
+本机语音识别按需读取 `player/voice-model.js`。未填密钥时，小助手在本机检索已讲文字、当前板书匹配项和中文讲义。启用个人密钥后，提问时会将选中的截图、已讲文字、笔记和对话发给 DeepSeek。默认会同时截取原画和确认板书。可在设置里关闭自动截图。
+
+部署静态页面时使用 HTTPS。不要把个人密钥写进静态文件。多人共用答疑服务或接入外部实时字幕推送时，请使用[服务器版](../BoardView-Classroom/README.md)。

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// 仅在本机处理。输入帧在推理开始时冻结，重建只使用当前和过去的观测，显示有推理延迟。
+// 板书重建在本机处理。输入帧在推理开始时冻结，重建只使用当前和过去的观测，显示有推理延迟。
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id),
@@ -13,13 +13,21 @@
     octx = context(result),
     ictx = context(sampleCanvas, true),
     bctx = context(restored);
+  // The bundled whiteboard recording includes a calibration of its unmarked
+  // surface. Never apply this camera reference to imports or to the webcam.
+  let calibratedBlank = null, livePen = null;
+  const focus = [418, 238, 212];
   const clips = {
-    blocked: '../classroom-original.mp4',
-    matrix: './samples/matrix.mp4',
-    gesture: './samples/gesture.mp4',
-    lesson: './samples/lesson.mp4',
-    demo: './samples/write.mp4',
+    matrix: { name: '完整课堂', focus:[360,240,660], speed:1, file:'lecture',
+      hint: '6 分钟原声长课 · 可拖动进度条。随时向右侧课程小助手提问，它会结合当前画面和已讲内容回答。' },
+    regular: { name: '常规课堂', focus, speed:1, file:'matrix',
+      hint: '常规短片 · 原速观看。看下排特写，试试隐藏、虚化教师，或按住空格对照真实笔迹。' },
+    blocked: { name: '手势预补演示', focus, speed:0.25, file:'blocked',
+      hint: '手势短片 · ¼ 速。留意 0 和 3 的临时红线及真迹校正。部分浏览器在 ¼ 速时静音，可切到 ½ 或 1 倍速。' },
   };
+  const available = Object.keys(clips);
+  let currentClip = null;
+  const embedded = !!$('model');
   let model = null,
     core = null,
     board = null,
@@ -36,18 +44,113 @@
     failed = false;
   let playbackStart = null,
     playbackMs = 0;
-  let mode = 'adaptive',
-    lastKey = -100,
+  let lastKey = -100,
     detectorBusy = false,
     stats,
     callbackType = '',
     lastMedia = -1;
-  const policies = ['adaptive', 'relaxed', 'symmetric', 'temporal'];
   let boardArea = null, corners = null;
   let w = 0,
     h = 0,
     busy = false,
     lastUI = 0;
+  let soundOff = false;
+  function sound() {
+    video.muted = !!stream || soundOff;
+    const silent = video.muted || video.volume === 0;
+    $('mute').hidden = $('volume').hidden = !!stream;
+    $('mute').title = silent ? '开启声音' : '静音';
+    $('mute').setAttribute('aria-label', $('mute').title);
+    $('mute').setAttribute('aria-pressed', String(silent));
+    $('sound-waves').setAttribute('d',silent ? 'M16 9l6 6m0-6l-6 6' : 'M16 8q4 4 0 8M19 5q7 7 0 14');
+  }
+  $('volume').oninput = () => {
+    video.volume = Number($('volume').value) / 100;
+    soundOff = !video.volume;
+    sound();
+  };
+  $('mute').onclick = () => {
+    soundOff = !soundOff;
+    if (video.volume === 0) { video.volume = 1; $('volume').value = 100; soundOff = false; }
+    sound();
+  };
+  const recognize = localSpeechDecoder();
+  let options = {mode:'local', language:'auto', token:'', proofread:true}, heard = [], speechStatus = '', speechError = '';
+  const speech = new ClassroomSpeech(video, ({state,message,cue}) => {
+    if (cue) heard.push(cue);
+    speechStatus = message;
+    if (state === 'error') speechError = message;
+    document.dispatchEvent(new Event('boardview:speech'));
+  });
+  function resetSpeech() {
+    speech.stop();
+    heard = [];
+    speechStatus = '';
+    speechError = '';
+  }
+  function beginSpeech() {
+    if (speech.session || !currentClip || options.mode === 'off' || options.mode === 'captions') return;
+    speechError = '';
+    speech.start({kind:currentClip.kind, stream, token:options.token,
+      language: currentClip.matrix ? 'en' : options.language,
+      transcribe: options.mode === 'local' ? recognize : undefined});
+  }
+  function setSpeech(next) {
+    next = {proofread:true,...next};
+    if (options.mode === next.mode && options.language === next.language && options.token === next.token) {
+      options.proofread = next.proofread;
+      return;
+    }
+    const lastMode = options.mode;
+    options = {...next};
+    // Keep prior microphone/streaming text when changing recognition language.
+    const previous = heard;
+    resetSpeech();
+    if (stream && options.mode !== 'off') heard = previous;
+    if (stream && (options.mode === 'off' || options.mode === 'captions')) {
+      stream.getAudioTracks().forEach(track => track.stop());
+    } else if (stream && ['off','captions'].includes(lastMode)) {
+      speechError = '请重新打开摄像头以启用麦克风。';
+    }
+    if (playing && !speechError) beginSpeech();
+  }
+  function lessonAt(t) {
+    const source = currentClip?.kind, kind=source==='regular'?'blocked':source, end = Math.max(0,t);
+    const visible = c => c.end <= end;
+    const off = options.mode === 'off';
+    const live = off ? [] : heard.filter(visible);
+    const checked = off ? [] : (lectureCues[kind] || []).filter(visible);
+    const notes = off ? [] : (lectureNotes[kind] || []).filter(visible);
+    const builtIn = !!lectureCues[kind] && (options.proofread || options.mode === 'captions');
+    // Checked timestamps replace recognition errors in the two bundled clips.
+    // Keep raw live recognition separate, so it can also be audited in the UI.
+    return {cues:builtIn ? checked : live, notes:builtIn ? notes : [], live, builtIn, mode:options.mode,
+      message:speechError || speechStatus, error:speechError};
+  }
+  function freezeJpeg(canvas) {
+    if (!canvas) return null;
+    const shot = document.createElement('canvas');
+    const scale = Math.min(1,1280/canvas.width,900/canvas.height);
+    shot.width = Math.round(canvas.width * scale);
+    shot.height = Math.round(canvas.height * scale);
+    context(shot).drawImage(canvas,0,0,shot.width,shot.height);
+    for (const q of [.83,.67,.48,.31]) {
+      const jpeg = shot.toDataURL('image/jpeg',q);
+      if (jpeg.length < 550000) return jpeg;
+    }
+    throw Error('画面过大，请降低处理分辨率后再提问。');
+  }
+  function captureQuestion(includeImage = true) {
+    if (seeking) throw Error('请等跳转完成后再提问。');
+    if (!ready || !board?.frame) throw Error('请等课堂首帧加载完成后再提问。');
+    const time = video.ended && Number.isFinite(video.duration) ? video.duration : Math.max(0,prevTime);
+    const clean = includeImage ? cleanBoard() : null;
+    const boardMatches = includeImage && currentClip.matrix ?
+      visualLookup(currentClip.kind, time, rctx.getImageData(0,0,w,h).data,
+        bctx.getImageData(0,0,w,h).data,w,h) : [];
+    return {time, boardMatches, image: includeImage ? freezeJpeg(clean) : undefined,
+      rawImage: includeImage ? freezeJpeg(raw) : undefined};
+  }
   function write(id, value) {
     const e = $(id);
     if (e.textContent !== value) e.textContent = value;
@@ -57,15 +160,11 @@
     const now = performance.now();
     if (!force && now - lastUI < 170) return;
     lastUI = now;
-    const adaptive = mode === 'adaptive';
-    $('pendingStat').hidden = !adaptive;
-    if (adaptive) {
-      write('pending', stats.pending + ' 格');
-      $('pendingStat').classList.toggle('waiting', stats.pending > 0);
-    }
+    write('pending', stats.pending + ' 格');
+    $('pendingStat').classList.toggle('waiting', stats.pending > 0);
     write('frames', stats.frames + ' 帧');
     write('calls', stats.calls + ' 次');
-    write('area', mode === 'full' ? '全幅' : Math.round(stats.lastVisit * 100) + '%');
+    write('area', Math.round(stats.lastVisit * 100) + '%');
   }
 
   function note(s = '', bad = false) {
@@ -73,7 +172,15 @@
     $('msg').textContent = s;
     $('msg').classList.toggle('bad', bad);
   }
-  async function readAsset(path) {
+  function bytes(id) {
+    const source = $(id).textContent.trim();
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(source);
+    const bin = atob(source), arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+  async function readAsset(path, id) {
+    if (embedded) return bytes(id);
     const response = await fetch(path);
     if (!response.ok) throw Error('无法读取 ' + path + '。');
     return new Uint8Array(await response.arrayBuffer());
@@ -83,9 +190,229 @@
     $('toggle').title = active ? '暂停' : '播放';
     $('toggle').setAttribute('aria-label', $('toggle').title);
   };
-  const stamp = (t) =>
-    [Math.floor(t / 60), Math.floor(t % 60)].map((i) => String(i).padStart(2, '0')).join(':');
+  function stamp(t) {
+    const sec = Math.max(0, Math.floor(t * 10));
+    const mm = String(Math.floor(sec / 600)).padStart(2, '0');
+    const ss = String(Math.floor(sec / 10) % 60).padStart(2, '0');
+    return mm + ':' + ss + (video.duration < 10 ? '.' + (sec % 10) : '');
+  }
+  // The range controls the same media element that drives audio, captions and
+  // both canvas pairs. Only one worker owns the decoder. New requests retire
+  // any old inference before it can publish a board or resume playback.
+  const slider = $('seek');
+  let seeking = null, dragging = false, archive = null;
+  let shortStart = null, shortSheet = null, jumpedShort = false;
+  function playableRange() {
+    return !stream && Number.isFinite(video.duration) && video.duration > 0;
+  }
+  function showRange(t) {
+    const total = video.duration;
+    slider.disabled = !(ready || seeking) || !playableRange();
+    slider.max = String(playableRange() ? total : 1);
+    if (playableRange()) {
+      slider.value = String(Math.min(total,Math.max(0,t)));
+      slider.setAttribute('aria-valuetext', stamp(t)+' / '+stamp(total));
+    } else slider.value = '0';
+  }
+  video.addEventListener('durationchange',()=>showRange(seeking?.target ?? Math.max(0,prevTime)));
+  function clearPosition() {
+    seeking = null;
+    dragging = false;
+    shortStart = null;
+    shortSheet?.close?.();
+    shortSheet = null;
+    slider.disabled = true;
+    slider.value = '0';
+  }
+  // Seeking into a hidden stroke needs the preceding hand movement. Use tiles
+  // from that same input only, never the unmasked partner or a future frame.
+  async function handSheet(kind,gen) {
+    if (shortSheet || typeof createImageBitmap !== 'function') return shortSheet;
+    if (!$(`warm-${kind}`)) return null;
+    try {
+      const image = await createImageBitmap(new Blob([bytes('warm-'+kind)],{type:'image/webp'}));
+      if (gen !== token) { image.close?.(); return null; }
+      shortSheet = image;
+    } catch { /* A browser without WebP can still seek and resume tracking. */ }
+    return shortSheet;
+  }
+  function warmHand(sheet,t) {
+    const n=Math.min(226,Math.floor(t*30+1e-6));
+    if (!sheet || !n || !shortStart || w<420) return;
+    const x=Math.round(292*w/1280), y=Math.round(146*h/720);
+    const cw=Math.round(248*w/1280), ch=Math.round(180*h/720);
+    const patch=document.createElement('canvas');
+    patch.width=cw; patch.height=ch;
+    const g=context(patch,true);
+    const rawFrame=shortStart.pixels.slice();
+    // Sparse earlier observations recover previously exposed entries, then
+    // consecutive samples re-establish the actual grip and pen trajectory.
+    const start=Math.max(1,n-34);
+    // Expand the exposure check to the writing area, since a jump skips
+    // the pen positions that normally keep individual tiles under review.
+    // Only RGB measurements from this clip may enter the observed layer.
+    for (let v=Math.floor(h*165/720);v<h*260/720;v+=8)
+      for(let u=Math.floor(w*348/1280);u<w*486/1280;u+=8)
+        ink.tiles.set(v*w+u,t+ink.maxHold);
+    for (let i=1; i<n; i++) {
+      if(i<start && i%9!==0) continue;
+      g.drawImage(sheet, (i%16)*248, Math.floor(i/16)*180, 248,180,0,0,cw,ch);
+      const a=g.getImageData(0,0,cw,ch).data;
+      for(let row=0;row<ch;row++)
+        rawFrame.set(a.subarray(row*cw*4,(row+1)*cw*4),4*((y+row)*w+x));
+      const s=i/30;
+      if (i>=start) follow.update(rawFrame,board.mem,s,board.core);
+      ink.update(rawFrame,board.mem,s,i>=start ? follow.point : null);
+    }
+  }
+  // After a seek, the temporal gate has not yet seen enough frames to accept
+  // every part of a tightly curved stroke. Inspect overlapping patches in
+  // the short clips' writing area. Only a clear view with paper all around
+  // may replace missing or quantized edges with the exact current RGB.
+  function exposedInk(rawPixels) {
+    if(!shortStart || !jumpedShort || board.roi || w<420) return;
+    const s=w/1280, size=Math.max(4,Math.round(12*s)), pad=Math.round(8*s);
+    const left=Math.floor(343*s),right=Math.ceil(496*s);
+    const top=Math.floor(161*s),bottom=Math.ceil(264*s);
+    const mem=board.mem;
+    for(let y=top;y<bottom;y+=size) for(let x=left;x<right;x+=size) {
+      let clear=true, light=0,total=0;
+      for(let v=y-pad;clear && v<y+size+pad;v++) {
+        for(let i=(v*w+x-pad)*4,stop=i+(size+2*pad)*4;i<stop;i+=4) {
+          const r=rawPixels[i],g=rawPixels[i+1],b=rawPixels[i+2];
+          if(r<64 || b>r+10 || (g<96 && (r-g<17 || g-b>18))) {
+            clear=false;break;
+          }
+          total++;
+          if(g>122) light++;
+        }
+      }
+      if(!clear || light<total*.63) continue;
+      for(let v=y;v<y+size;v++) {
+        for(let k=v*w+x,stop=k+size;k<stop;k++) {
+          const j=k*4, r=rawPixels[j],g=rawPixels[j+1],b=rawPixels[j+2];
+          const seen=ink.observed.get(k);
+          // Feather the light paper fringe, never the stroke core.
+          const a=Math.max(0,Math.min(1,(141-g)/23,(r-g-11)/9));
+          if(!a && !seen) continue;
+          for(let c=j;c<j+3;c++) mem[c]+=a*(rawPixels[c]-mem[c]);
+          if(seen) {seen.r=mem[j];seen.g=mem[j+1];seen.b=mem[j+2];}
+        }
+      }
+    }
+  }
+  async function decodeAt(t,valid) {
+    if(Math.abs(video.currentTime-t)>0.0001) video.currentTime=t;
+    const deadline=performance.now()+7000;
+    while(valid() && (video.seeking || video.readyState<2)) {
+      if(video.error || performance.now()>deadline) throw Error('无法定位这一帧，请重新选择播放位置。');
+      await later(12);
+    }
+  }
+  async function seekLoop(job) {
+    try {
+      while(job===seeking && job.gen===token) {
+        const {rev,target:t,final}=job;
+        const valid=()=>job===seeking && job.gen===token && rev===job.rev;
+        await decodeAt(t,valid);
+        if(!valid()) continue;
+        while((busy||detectorBusy) && valid()) await later(12);
+        if(!valid()) continue;
+        const sheet=final && shortStart && t>0 ? await handSheet(currentClip.kind,job.gen) : null;
+        if(!valid()) continue;
+        resetMemory();
+        jumpedShort=!!shortStart && t>0;
+        if (job.pin !== undefined) follow.pin=job.pin;
+        if (board.blank && t>0 && $('board-history')) {
+          archive ||= new BoardHistory(bytes('board-history'));
+          archive.restore(board,t);
+        } else if (shortStart && t>0 && shortStart.pixels.length===w*h*4) {
+          board.update(shortStart.pixels,shortStart.mask,0);
+          warmHand(sheet,t);
+        }
+        ictx.drawImage(video,0,0,w,h);
+        rctx.drawImage(sampleCanvas,0,0);
+        if(!final) {
+          commit(null,t);
+          // Dragging only needs a visual preview. The released position gets
+          // a fresh person mask and is the only one sent to the assistant.
+          await later(30);
+          if(!valid()) continue;
+          return false;
+        }
+        const ok=await infer(t);
+        if(!valid()) continue;
+        if(!ok) throw Error('这一帧暂时无法处理，请重新选择播放位置。');
+        lastMedia=t;
+        seeking=null;
+        enable(true);
+        progress(t);
+        heard=heard.filter(c=>c.end<=t);
+        speech.seek(t);
+        if (t>0 || job.resume) beginSpeech();
+        document.dispatchEvent(new CustomEvent('boardview:seek',{detail:{time:t}}));
+        note();
+        if(job.resume && t<video.duration && job.gen===token) await play();
+        return true;
+      }
+      return false;
+    } catch (err) {
+      if(job===seeking && job.gen===token) {
+        seeking=null;
+        pause();
+        speech.seek(Math.max(0,prevTime));
+        enable(true);
+        progress(Math.max(0,prevTime));
+        note(err.message,true);
+      }
+      return false;
+    } finally {
+      job.task=null;
+    }
+  }
+  function jump(value,final=true) {
+    if ((!ready && !seeking) || !playableRange() || !Number.isFinite(value)) return Promise.resolve(false);
+    const target=Math.max(0,Math.min(value,video.duration));
+    if(!seeking) {
+      seeking={gen:token,rev:0,resume:playing,pin:follow?.pin,task:null};
+      speech.suspend();
+      pause();
+      enable(false);
+      note();
+    }
+    const job=seeking;
+    if(job.task && job.final===final && job.target===target) return job.task;
+    job.rev++;
+    job.target=target;
+    job.final=final;
+    seq++;
+    progress(target);
+    if (!job.task) job.task=seekLoop(job);
+    return job.task;
+  }
+  slider.onpointerdown=()=>{dragging=true;};
+  slider.oninput=()=>jump(Number(slider.value),!dragging);
+  slider.onchange=()=>{dragging=false;return jump(Number(slider.value));};
+  function endDrag() {
+    dragging=false;
+    if(seeking && !seeking.final) return jump(Number(slider.value));
+  }
+  slider.onpointerup=slider.onpointercancel=slider.onlostpointercapture=endDrag;
+  slider.onblur=endDrag;
+  window.addEventListener('pointerup',endDrag);
+  window.addEventListener('pointercancel',endDrag);
+  slider.onkeydown=e=>{
+    if(slider.disabled) return;
+    const step=video.duration<15 ? 1/30 : (e.shiftKey ? 1 : 5);
+    const t=seeking?.target??Math.max(prevTime,0);
+    const positions={ArrowLeft:t-step, ArrowRight:t+step,ArrowUp:t+step,ArrowDown:t-step,
+      PageUp:t+video.duration/10,PageDown:t-video.duration/10,Home:0,End:video.duration};
+    if (!Object.hasOwn(positions,e.key)) return;
+    e.preventDefault();
+    return jump(positions[e.key]);
+  };
   function progress(t) {
+    showRange(t);
     const total = video.duration;
     $('progress').style.width = stream
       ? '100%'
@@ -115,62 +442,70 @@
     $('mark').setAttribute('aria-pressed', String(active || !!follow?.manual));
     write('mark', active && !handMode ? '取消选点' : follow?.manual ? '停止跟踪' : '手动跟一笔');
   }
+  // Most browsers share the WASM array with ImageData. Some canvas
+  // implementations copy it, so refresh their backing store before drawing.
+  function frameBuffer(view) {
+    const image = new ImageData(view, w, h);
+    if (image.data.buffer === view.buffer && image.data.byteOffset === view.byteOffset)
+      return () => image;
+    return () => { image.data.set(view); return image; };
+  }
   function render() {
     const percent = holding ? 100 : Number($('opacity').value);
     write('val', percent + '%');
     for (const b of document.querySelectorAll('[data-alpha]'))
-      b.classList.toggle('on', Number(b.dataset.alpha) === percent);
+      b.setAttribute('aria-pressed', String(Number(b.dataset.alpha) === percent && (percent !== 38 || $('soft').checked)));
     if (!board || !board.frame || !follow) return;
     octx.globalAlpha = 1;
     if (percent === 100) octx.drawImage(raw, 0, 0);
-    else if (percent === 0) octx.putImageData(memImage, 0, 0);
-    else if (mode === 'adaptive') {
+    else if (percent === 0) octx.putImageData(memImage(), 0, 0);
+    else {
       board.core.compose(percent, $('soft').checked ? 1 : 0);
-      octx.putImageData(preview, 0, 0);
-    } else {
-      octx.putImageData(memImage, 0, 0);
-      octx.globalAlpha = percent / 100;
-      octx.drawImage(raw, 0, 0);
-      octx.globalAlpha = 1;
+      octx.putImageData(preview(), 0, 0);
     }
     if (percent < 100) {
+      if (livePen && !follow.manual && $('draft').checked)
+        livePen.paint(octx, 1 - percent / 100);
       ink.paint(octx, $('draft').checked, 1 - percent / 100);
       if ($('pointer').checked) follow.paint(octx);
-      if (mode === 'adaptive' && $('stateLayer').value) board.drawStates(octx, $('stateLayer').value);
+      if ($('stateLayer').value) board.drawStates(octx, $('stateLayer').value);
     }
     if ($('lens').checked) {
-      focusRect = follow.region(4.75);
-      rzoom.drawImage(raw, ...focusRect, 0, 0, 880, 200);
-      ozoom.drawImage(result, ...focusRect, 0, 0, 880, 200);
+      if (follow.pin?.guided) {
+        // The fixed-camera lecture moves from the left heading to the worked
+        // example below it and then to the right column. These view centres
+        // never seed the tracker. Clicking any pane cancels the preset.
+        const phase = Math.min(1, Math.max(0,(prevTime - 50)/1.2));
+        const pan = phase*phase*(3-2*phase);
+        const [x,y,span] = prevTime < 103 ? [360,240+123*pan,660+40*pan] :
+          prevTime < 185 ? [840,240,720] : prevTime < 248 ? [840,353,730] : [870,458,810];
+        follow.pin = {x:x*w/1280, y:y*h/720, zoom:1280/span, guided:true};
+      }
+      focusRect = follow.region(follow.pin?.zoom || 4.75, rzoom.canvas.width / rzoom.canvas.height);
+      rzoom.drawImage(raw, ...focusRect, 0, 0, rzoom.canvas.width, rzoom.canvas.height);
+      ozoom.drawImage(result, ...focusRect, 0, 0, rzoom.canvas.width, rzoom.canvas.height);
     }
     $('follow').setAttribute('aria-pressed', String(!follow.pin));
     const visible = $('draft').checked && percent < 100;
-    const label = selecting
-      ? handMode
-        ? penOrigin
-          ? '再点手部特征'
-          : '先点落笔位置'
-        : '请在原画点笔尖'
-      : percent === 100
-        ? '原画对照'
-        : !visible
-          ? '仅实拍笔迹'
-          : $('smooth').checked && ink.phase === 'align'
-            ? '原位校正中'
-            : ink.draft.size
-              ? follow.point?.hand && follow.point.contact
-                ? follow.point.marker
-                  ? '手势预补中'
-                  : '仅凭手势预补'
-                : '保留估计'
-              : follow.manual
-                ? '手动跟踪中'
-                : follow.point?.contact
-                  ? '跟随书写'
-                  : follow.pin
-                    ? '固定区域'
-                    : '显示实拍板书';
-    $('trailStatus').dataset.phase = visible ? ink.phase : 'idle';
+    let label = '实拍板书', phase = 'idle';
+    if (selecting) label = handMode ? (penOrigin ? '再点手部特征' : '先点落笔位置') : '请在原画点笔尖';
+    else if (percent === 100) label = '原画对照';
+    else if (visible && !follow.manual && livePen?.lines.length) {
+      label = '手势预补中';
+      phase = 'draft';
+    } else if (visible && ink.smooth && ink.align.size) {
+      label = '真迹校正中';
+      phase = 'align';
+    } else if (visible && ink.draft.size) {
+      label = stats.hand && stats.contact ? '手势预补中' : '等待露出';
+      phase = 'draft';
+    } else if (ink.phase === 'seen') {
+      label = '已看清笔迹';
+      phase = 'seen';
+    } else if (percent > 0) label = $('soft').checked ? '人物虚化' : '人物淡显';
+    else if (follow.manual) label = '手动跟踪中';
+    else if (stats.contact) label = '跟随书写';
+    $('trailStatus').dataset.phase = phase;
     write('trailStatus', label);
     if ($('mark').getAttribute('aria-pressed') !== String(selecting || follow.manual))
       markState(selecting);
@@ -200,7 +535,7 @@
       }
       boardArea = [Math.min(ax, nx), Math.min(ay, ny), Math.max(ax, nx), Math.max(ay, ny)];
       $('stateLayer').value = 'events';
-      $('strategy').onchange();
+      restartAfterChange();
       return;
     }
     if (selecting) {
@@ -309,23 +644,28 @@
   };
   $('fullBoard').onclick = () => {
     boardArea = null;
-    $('strategy').onchange();
+    restartAfterChange();
   };
+  let userSetSpeed = false;
   $('speed').onchange = () => {
-    if (!stream) video.playbackRate = Number($('speed').value);
+    userSetSpeed = true;
+    if (!stream) {
+      video.playbackRate = Number($('speed').value);
+      if (video.playbackRate < 0.5) note('部分浏览器在 ¼ 速时会暂停声音，可切回半速或原速。');
+      else if ($('msg').textContent.includes('¼ 速')) note();
+    }
   };
   for (const b of document.querySelectorAll('[data-alpha]'))
     b.onclick = () => {
       $('opacity').value = b.dataset.alpha;
+      if (b.dataset.alpha === '38') $('soft').checked = true;
       render();
     };
   function resetMemory() {
-    const strategy = $('strategy').value;
-    const policy = policies.indexOf(strategy);
-    mode = policy >= 0 ? 'adaptive' : strategy;
+    jumpedShort=false;
     corners = null;
     $('selectBoard').textContent = '框选板面';
-    $('legend').hidden = policy < 0 || $('stateLayer').value !== 'events';
+    $('legend').hidden = $('stateLayer').value !== 'events';
     const rate = Math.min(1, Number($('size').value) / Math.max(video.videoWidth, video.videoHeight));
     w = Math.max(2, Math.round(video.videoWidth * rate));
     h = Math.max(2, Math.round(video.videoHeight * rate));
@@ -334,23 +674,22 @@
       c.height = h;
     }
     let roi = null;
-    if (policy >= 2 && boardArea) {
+    if (boardArea) {
       const [x, y, endX, endY] = boardArea.map((v, i) => Math.round(v * (i % 2 ? h : w)));
       roi = [x, y, endX - x, endY - y];
     }
-    board =
-      mode === 'adaptive'
-        ? new AdaptiveBoard(core, w, h, policy, roi)
-        : mode === 'full'
-          ? new BoardMemory(w, h)
-          : new FastBoard(w, h);
+    // The board archive checks erasures separately. InkDraft can show strong
+    // camera evidence on the current frame before the archive accepts it.
+    const calibrated = currentClip?.kind === 'matrix' && !!$('blank-board');
+    const reference = calibrated ? (calibratedBlank ||= bytes('blank-board')) : null;
+    board = new AdaptiveBoard(core, w, h, 3, roi, reference);
+    livePen = board.blank ? new LivePen(w,h) : null;
     lastKey = -100;
     lastMedia = -1;
     playbackMs = 0;
     playbackStart = null;
     stats = window.boardStats = {
-      mode,
-      strategy,
+      clip: currentClip?.kind,
       roi,
       w,
       h,
@@ -365,31 +704,23 @@
       reviews: 0,
       lastVisit: 0,
     };
-    $('policy').textContent = {
-      adaptive: '细笔画先显示，核实擦除后再清除旧字',
-      relaxed: '仅放宽大面积变化的保护阈值',
-      symmetric: '局部新增、擦除均等待 120 毫秒',
-      temporal: '局部新增等 120 毫秒，擦除等 350 毫秒并复核',
-      classic: '纯画面差分需要首帧完整、无遮挡',
-      full: '每次分析都要等待人物分割完成',
-      fast: '局部更新板书，定时检测人物',
-    }[strategy];
     $('frames').textContent = '0 帧';
     $('calls').textContent = '0 次';
     $('area').textContent = '—';
-    memImage = new ImageData(board.mem, w, h);
-    preview =
-      mode === 'adaptive'
-        ? new ImageData(new Uint8ClampedArray(core.memory.buffer, core.preview_ptr(), w * h * 4), w, h)
-        : null;
+    memImage = frameBuffer(board.mem);
+    preview = frameBuffer(new Uint8ClampedArray(core.memory.buffer, core.preview_ptr(), w * h * 4));
     ink = new InkDraft(w, h);
     ink.smooth = $('smooth').checked;
     follow = new FollowPen(w, h);
+    const focus = clips[currentClip?.kind]?.focus;
+    if (focus) {
+      const [x, y, width] = focus;
+      follow.pin = { x: x * w / 1280, y: y * h / 720, zoom: 1280 / width, guided: currentClip.kind === 'matrix' };
+    }
     markState(false);
     stats.tracked = 0;
     $('speed').disabled = !!stream;
     video.playbackRate = stream ? 1 : Number($('speed').value);
-    $('soft').disabled = mode !== 'adaptive';
     $('coverage').textContent = '正在建立板书记忆…';
     prevTime = -1;
     lastUI = 0;
@@ -397,10 +728,11 @@
   }
   function enable(ok) {
     ready = ok;
-    $('stateLayer').disabled = !ok || mode !== 'adaptive';
-    $('selectBoard').disabled = !ok || policies.indexOf($('strategy').value) < 2;
+    showRange(seeking?.target ?? Math.max(0,prevTime));
+    $('stateLayer').disabled = !ok;
+    $('selectBoard').disabled = !ok;
     $('fullBoard').disabled = $('selectBoard').disabled || !boardArea;
-    $('strategy').disabled = $('size').disabled = !ok;
+    $('size').disabled = !ok;
     $('hold').disabled = !ok;
     for (const id of ['toggle', 'replay', 'save', 'clear', 'mark', 'follow', 'byHand'])
       $(id).disabled = !ok;
@@ -428,21 +760,30 @@
     $('camText').textContent = '开摄像头';
   }
   function stop() {
+    clearPosition();
     boardArea = corners = null;
+    currentClip = null;
+    resetSpeech();
+    document.dispatchEvent(new Event('boardview:reset'));
     pause();
     token++;
     seq++;
     dropStream();
     board = null;
     memImage = null;
-    lastMedia = -1;
+    prevTime = lastMedia = -1;
     holding = false;
     ink = null;
+    livePen = null;
     follow = null;
     markState(false);
     preview = null;
     $('hold').classList.remove('holding');
     write('coverage', '等待新画面');
+    write('trailStatus', '等待画面');
+    $('trailStatus').dataset.phase = 'idle';
+    write('time', '00:00 / 00:00');
+    $('progress').style.width = '0%';
     write('frames', '0 帧');
     write('calls', '0 次');
     write('area', '—');
@@ -471,25 +812,19 @@
       lastMedia = t;
       rctx.drawImage(video, 0, 0, w, h);
       progress(t);
-      if (mode === 'full') {
-        if (holding || Number($('opacity').value) > 0) render();
-        if (!busy) infer(t);
-      } else {
-        try {
-          const met = commit(null, t, rctx);
-          // 没有排队的历史帧。检测线程空闲时才把本次评估的画面交给它。
-          const request = mode === 'adaptive' ? met.review : mode === 'fast' && t - lastKey >= 0.749;
-          if (request && !detectorBusy && lastKey !== Infinity) refreshMask(t);
-        } catch (e) {
-          pause();
-          note('更新失败，' + e.message, true);
-          return;
-        }
+      try {
+        const met = commit(null, t, rctx);
+        if (met.review && !detectorBusy && lastKey !== Infinity) refreshMask(t);
+      } catch (e) {
+        pause();
+        note('更新失败，' + e.message, true);
+        return;
       }
     }
     schedule();
   }
   video.addEventListener('ended', async () => {
+    if(seeking || !ready || !video.ended) return;
     progress(video.duration);
     pause();
     if (stats && playbackMs > 0) stats.active_ms = playbackMs;
@@ -497,6 +832,7 @@
     // Recheck the last displayed image once without counting an extra playback frame.
     if (follow) {
       follow.cancel();
+      livePen?.reset();
       ink.draft.clear();
       ink.align.clear();
       ink.phase = 'idle';
@@ -508,7 +844,6 @@
       render();
     }
     if (
-      mode === 'adaptive' &&
       board &&
       stats &&
       (stats.pending || board.core.known_permille() < 1000 || detectorBusy)
@@ -542,12 +877,13 @@
     detectorBusy = true;
     lastKey = t;
     track.calls++;
-    if (mode === 'adaptive') track.reviews++;
+    track.reviews++;
     updateStats(true);
     try {
+      const solids = mem.solidForeground();
       const mask = await model.detect(raw);
       if (gen === token && mem === board) {
-        board.receive(mask, t);
+        board.receive(mask, t, solids);
         track.ready++;
         track.wait += performance.now() - begin;
       }
@@ -564,24 +900,28 @@
   function commit(mask, t, frameSource = ictx) {
     const start = performance.now();
     const im = frameSource.getImageData(0, 0, w, h);
-    const met = mode === 'full' ? board.update(im.data, mask, 16) : board.update(im.data, mask, t);
+    const met = board.update(im.data, mask, t);
     stats.frames++;
-    if (mode === 'adaptive') stats.sceneResets = board.core.resets();
+    stats.sceneResets = board.core.resets();
     stats.lastVisit = met.visit ?? 1;
     stats.grid += stats.lastVisit;
     stats.pending = met.pending || 0;
     stats.maxPending = Math.max(stats.pending, stats.maxPending);
+    if (t===0 && mask && (currentClip?.kind==='regular' || currentClip?.kind==='blocked'))
+      shortStart={pixels:im.data.slice(),mask:mask.slice()};
     if (board.frame === 1) {
       rctx.drawImage(sampleCanvas, 0, 0);
       progress(t);
     }
-    follow.update(im.data, board.mem, t, mode === 'adaptive' ? board.core : null);
+    follow.update(im.data, board.mem, t, board.core);
     stats.tracked = follow.good;
     if (met.sceneChange) {
       ink.reset();
       follow.cancel();
       follow.det.last = null;
-    } else ink.update(im.data, board.mem, t, follow.point);
+    } else if (!livePen || follow.manual) ink.update(im.data, board.mem, t, follow.point);
+    exposedInk(im.data);
+    const hand = livePen && !follow.manual ? livePen.update(im.data, board.blank, t, board.mem) : null;
     if (ink.lifted && follow.manual) follow.cancel();
     stats.provisional = ink.draft.size;
     stats.observed = ink.observed.size;
@@ -593,6 +933,14 @@
     stats.gripOnly = stats.hand && !follow.point.marker;
     stats.contact = !!(follow.point?.t === t && follow.point.contact);
     stats.point = follow.point?.t === t ? [follow.point.x, follow.point.y] : null;
+    if (livePen && !follow.manual) {
+      stats.hand = !!hand;
+      stats.contact = !!hand?.contact;
+      stats.gripOnly = !!hand;
+      stats.point = hand ? [hand.x, hand.y] : null;
+      stats.provisional = livePen.lines.length;
+      stats.stage = stats.provisional ? 'draft' : stats.contact ? 'tracked' : 'idle';
+    }
     prevTime = t;
     render();
     stats.ms += performance.now() - start;
@@ -601,7 +949,7 @@
     return met;
   }
   function coverage(met) {
-    const text = met.sceneChange
+    const text = board?.blank ? '空板已校准 · 实拍笔迹优先' : met.sceneChange
       ? '画面有大范围变化，镜头移动后请重置记忆。'
       : met.known < 1
         ? '斜纹区尚未看清 · 已观测 ' + Math.min(99.9, met.known * 100).toFixed(1) + '%'
@@ -616,14 +964,11 @@
     busy = true;
     try {
       ictx.drawImage(video, 0, 0, w, h);
-      let mask = null;
-      if (mode !== 'classic') {
-        const start = performance.now();
-        track.calls++;
-        mask = await model.detect(sampleCanvas);
-        track.ready++;
-        track.wait += performance.now() - start;
-      }
+      const start = performance.now();
+      track.calls++;
+      const mask = await model.detect(sampleCanvas);
+      track.ready++;
+      track.wait += performance.now() - start;
       if (job !== seq || gen !== token) return false;
       if (board.frame === 0) lastMedia = t;
       lastKey = t;
@@ -657,13 +1002,15 @@
     return true;
   }
   async function play() {
-    if (video.ended && !stream) return replay();
+    if(seeking) return;
+    if (!stream && (video.ended || (playableRange() && prevTime>=video.duration))) return replay();
     const gen = token;
     try {
       await video.play();
-      if (gen !== token) return;
+      if (gen !== token || seeking) return;
       if (playbackStart === null) playbackStart = performance.now();
       playing = true;
+      beginSpeech();
       icon(true);
       schedule();
     } catch (e) {
@@ -676,6 +1023,9 @@
     enable(false);
     seq++;
     const gen = token;
+    resetSpeech();
+    prevTime = -1;
+    document.dispatchEvent(new Event('boardview:reset'));
     const done = new Promise((resolve) => video.addEventListener('seeked', resolve, { once: true }));
     video.currentTime = 0;
     await Promise.race([done, later(3000)]);
@@ -711,39 +1061,50 @@
     stop();
     const gen = token;
     $('credit').hidden = kind === 'file' || kind === 'camera';
-    const matrix = ['gesture', 'matrix', 'blocked'].includes(kind);
-    for (const id of ['gesture', 'matrix', 'blocked', 'demo'])
-      $(id).classList.toggle('blind', kind === id);
-    if (matrix) $('speed').value = '0.25';
-    else if (kind !== 'camera' && kind !== 'file') $('speed').value = '1';
-    write(
-      'expl',
-      kind === 'gesture'
-        ? '模拟遮挡 0 和 3，保留手部动作。点「原片对照」看自然遮挡。'
-        : kind === 'blocked'
-          ? '深色块同时遮住笔头与新笔迹。预补只靠先前定位和当前手部位移。'
-          : kind === 'matrix'
-            ? '同一段实拍，保留自然露出的笔画。首秒为先前拍到的白板。'
-            : '真迹优先，红线是临时估计。保存时排除预补和蓝线。',
-    );
+    const clip = clips[kind];
+    const name = clip?.name ?? file?.name ?? '本地摄像头';
+    const mode = kind === 'blocked' ? 'blocked' : 'regular';
+    currentClip = { kind, mode, name, file: file || null, matrix: !!clip };
+    for (const id of available)
+      $(id).setAttribute('aria-pressed', String((clip ? kind : mode) === id));
+    if (clip) {
+      userSetSpeed = false;
+      $('speed').value = String(clip.speed);
+      $('draft').checked = $('smooth').checked = $('lens').checked = $('soft').checked = true;
+      $('pointer').checked = false;
+      $('screen').classList.remove('lenses-off');
+      display(false);
+    } else if (kind === 'file' && !userSetSpeed) $('speed').value = '1';
+    $('opacity').value = '0';
+    $('stateLayer').value = '';
+    write('clipName', name);
+    write('expl', clip?.hint ?? '常规课堂使用原始输入。请固定机位，先拍清板面。红线为临时估计，保存时只保留已确认的板书。');
+    document.dispatchEvent(new CustomEvent('boardview:clip', { detail: currentClip }));
     note(kind === 'camera' ? '等待摄像头授权…' : '正在读取首帧，建立板书记忆…');
     try {
       if (kind === 'camera') {
         if (!navigator.mediaDevices?.getUserMedia)
           throw Error('当前浏览器未开放摄像头，请使用 Chrome 或 Edge，或打开本地视频。');
-        const s = await navigator.mediaDevices.getUserMedia({
-          audio: false,
+        const media = {
+          audio: ['local','server'].includes(options.mode) && {echoCancellation:true, noiseSuppression:true},
           video: {
             width: { ideal: 1280 },
             height: { ideal: 720 },
             facingMode: { ideal: 'environment' },
           },
-        });
+        };
+        let s;
+        try { s = await navigator.mediaDevices.getUserMedia(media); }
+        catch (e) {
+          if (gen !== token || !media.audio) throw e;
+          s = await navigator.mediaDevices.getUserMedia({video:media.video, audio:false});
+        }
         if (gen !== token) {
           s.getTracks().forEach((tr) => tr.stop());
           return;
         }
         stream = s;
+        sound();
         $('camText').textContent = '关摄像头';
         video.srcObject = stream;
         await video.play();
@@ -755,14 +1116,15 @@
           }
         };
       } else {
-        if (clips[kind]) video.src = clips[kind];
+        sound();
+        if (clip && !embedded) video.src = './samples/' + clip.file + '.mp4';
         else {
-          localURL = URL.createObjectURL(file);
+          const source = clip ? new Blob([bytes(kind + 'Data')], { type: 'video/mp4' }) : file;
+          localURL = URL.createObjectURL(source);
           video.src = localURL;
         }
         video.load();
       }
-      document.dispatchEvent(new CustomEvent('boardview:clip', { detail: { matrix } }));
       await awaitFrame(gen);
       if (gen !== token) return;
 
@@ -789,7 +1151,8 @@
     }
   };
   $('replay').onclick = replay;
-  $('size').onchange = $('strategy').onchange = () => {
+  $('size').onchange = restartAfterChange;
+  function restartAfterChange() {
     if (!ready) return;
     if (!stream) replay();
     else $('clear').click();
@@ -811,11 +1174,7 @@
     if (f) open('file', f);
     e.target.value = '';
   };
-  $('gesture').onclick = () => open('gesture');
-  $('matrix').onclick = () => open('matrix');
-  $('blocked').onclick = () => open('blocked');
-  $('lesson').onclick = () => open('lesson');
-  $('demo').onclick = () => open('demo');
+  for (const id of available) $(id).onclick = () => open(id);
   $('cam').onclick = () => {
     if (stream) {
       stop();
@@ -833,69 +1192,6 @@
   if (!document.fullscreenEnabled) $('fs').hidden = true;
   $('fs').onclick = () =>
     document.fullscreenElement ? document.exitFullscreen() : $('screen').requestFullscreen();
-  let trial = null,
-    timer = 0,
-    trialLast = 28,
-    holds = handHolds,
-    trialRequest = 0;
-  function stopTrial() {
-    clearTimeout(timer);
-    timer = 0;
-    write('trialPlay', trial?.test.frame === trialLast ? '重播' : '继续');
-  }
-  function showStep(i, run = false) {
-    if (!trial) return;
-    stopTrial();
-    i = Math.max(0, Math.min(i, trialLast));
-    trial.at(i);
-    $('trialStep').value = i;
-    if (run && i < trialLast) {
-      timer = setTimeout(() => showStep(i + 1, true), (holds[i] * 1000) / 30);
-      write('trialPlay', '暂停');
-    } else stopTrial();
-  }
-  async function trialMode(hand) {
-    stopTrial();
-    trial = null;
-    const task = ++trialRequest;
-    holds = hand ? handHolds : coveredHolds;
-    trialLast = holds.length - 1;
-    $('trialStep').max = trialLast;
-    write('experiment', hand ? '人工遮挡对照' : '返回只看手');
-    write(
-      'trialHint',
-      hand
-        ? '实拍原画保留可见的左弧。预测只使用手部小框，轨迹在收笔时固定。'
-        : '对照实验中，g 的下弯被人为盖住。只有本页使用此遮挡，实际播放器直接处理原片。',
-    );
-    try {
-      const result = await (hand ? loadHandTrial : loadCovered)($('trialFrame'));
-      if (task !== trialRequest || !$('trial').open) return;
-      trial = result;
-      showStep(0, true);
-    } catch (e) {
-      write('trialHint', '无法加载实验，请使用Chrome 或 Edge。' + e.message);
-    }
-  }
-  $('blind').onclick = () => {
-    pause();
-    $('trial').showModal();
-    trialMode(true);
-  };
-  $('experiment').onclick = () => trialMode(holds !== handHolds);
-  $('trial').onclose = stopTrial;
-  $('closeTrial').onclick = () => $('trial').close();
-  $('trialPlay').onclick = () => {
-    if (timer) stopTrial();
-    else if (trial) showStep(trial.test.frame === trialLast ? 0 : trial.test.frame, true);
-  };
-  $('backOne').onclick = () => {
-    if (trial) showStep(trial.test.frame - 1);
-  };
-  $('nextOne').onclick = () => {
-    if (trial) showStep(trial.test.frame + 1);
-  };
-  $('trialStep').oninput = () => showStep(Number($('trialStep').value));
   function hold(b) {
     holding = b;
     $('hold').classList.toggle('holding', b);
@@ -909,20 +1205,23 @@
   $('hold').onlostpointercapture = $('hold').onpointerup = $('hold').onpointercancel = () => hold(false);
   $('hold').oncontextmenu = (e) => e.preventDefault();
   addEventListener('keydown', (e) => {
-    if (e.code === 'Space' && e.target.tagName !== 'SELECT' && !document.querySelector('dialog[open]')) {
+    if (e.code === 'Space' && !e.target.matches('select,input,button,summary') && !document.querySelector('dialog[open]')) {
       e.preventDefault();
       if (!e.repeat) hold(true);
     }
   });
   addEventListener('keyup', (e) => {
-    if (e.code === 'Space') hold(false);
+    if (e.code === 'Space' && holding) hold(false);
   });
   addEventListener('blur', () => hold(false));
-  $('save').onclick = () => {
-    if (!board || !board.frame) return;
-    bctx.putImageData(memImage, 0, 0);
+  function cleanBoard() {
+    if (!ready || !board?.frame || !ink) return null;
+    bctx.putImageData(memImage(), 0, 0);
     ink.paint(bctx, false);
-    restored.toBlob((blob) => {
+    return restored;
+  }
+  $('save').onclick = () => {
+    cleanBoard()?.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob),
         a = document.createElement('a');
@@ -965,10 +1264,14 @@
   async function init() {
     try {
       [model, core] = await Promise.all([
-        readAsset('./assets/person.onnx').then(localPredictor),
-        readAsset('./assets/board.wasm').then(bytes => AdaptiveBoard.load(bytes)),
+        readAsset('./assets/person.onnx', 'model').then(localPredictor),
+        readAsset('./assets/board.wasm', 'kernel').then(bytes => AdaptiveBoard.load(bytes)),
       ]);
-      await open('blocked', undefined, false);
+      for (const id of [...available, 'open', 'cam']) $(id).disabled = false;
+      document.dispatchEvent(new Event('boardview:ready'));
+      const standalone = embedded && window.parent === window && location.hash === '#player';
+      if (standalone) soundOff = true;
+      await open('matrix', undefined, standalone);
     } catch (e) {
       failed = true;
       note('板书模型载入失败。请刷新重试，或使用 Chrome / Edge 浏览器。' + e.message, true);
@@ -976,10 +1279,20 @@
     }
   }
   window.boardViewPlayer = {
-    pause: () => stream ? stop() : pause(),
+    pause: () => { if(seeking) seeking.resume=false; return stream ? stop() : pause(); },
+    seek: seconds => jump(seconds),
     openFile: () => $('open').click(),
+    openVideo: file => open('file', file),
+    snapshot: () => freezeJpeg(cleanBoard()),
+    captureQuestion, lessonAt, setSpeech,
+    flushSpeech: time => speech.flush(time),
+    get time() { return video.ended && Number.isFinite(video.duration) ? video.duration : Math.max(0, prevTime); },
+    get clip() { return currentClip; },
+    get canOpen() { return !!model; },
     get isReady() { return ready; },
   };
   if (window.parent !== window) $('open').hidden = true;
+  else document.querySelector('.more').open = true;
+  for (const id of [...available, 'open', 'cam']) $(id).disabled = true;
   init();
 })();

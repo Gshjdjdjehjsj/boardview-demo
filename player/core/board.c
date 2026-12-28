@@ -6,10 +6,10 @@ typedef unsigned char u8;
 typedef unsigned int u32;
 typedef struct {
   int lost_at; // negative = no possible erasure
-  int shift, mean, ratio, moved;
+  int shift, mean, ratio, moved, level, field;
   u8 person, adjacent, hide, wide;
   u8 valid, cool, dirty, revisit;
-  u8 live, still;
+  u8 live, still, dense, ceiling, bright, dim;
   u8 held; // Local change has not yet been resolved.
 } Cell;
 enum { ORIGINAL, RELAXED, SYMMETRIC, TEMPORAL };
@@ -28,6 +28,8 @@ static int *candidate;
 extern unsigned char __heap_base;
 static int W, H, S, X, Y, N, F, mask_ms, ask_ms, known, visited, uncertain, warning, prev_big, lag,
     people, calibrations, calibrated_at, last_person, peak_hold;
+static u32 *refboard, *paper;
+static int paper_seeded;
 static u32 *img, *mem, *anchor, *old;
 static u8 *mask;
 static u32 *clean, *preview, *tiny;
@@ -68,6 +70,8 @@ static int avg(int x, int y, int field) {
 __attribute__((export_name("init"))) int init(int w, int h) {
   if (w < 2 || h < 2 || w > 4096 || h > 4096 || w * h > 8847360)
     return 0;
+  refboard = (u32 *)0;
+  paper_seeded = 0;
   W = w;
   H = h;
   N = w * h;
@@ -111,7 +115,7 @@ __attribute__((export_name("init"))) int init(int w, int h) {
   return 1;
 }
 __attribute__((export_name("train_records"))) u32 train_records(void) {
-  if (F || policy != TEMPORAL) return 0;
+  if (F || refboard || policy != TEMPORAL) return 0;
   u8 *records = (u8 *)(candidate + N);
   int pages = ((u32)(records + N * UPDATE_FEATURES) + 65535u) >> 16;
   int need = pages - (int)__builtin_wasm_memory_size(0);
@@ -122,7 +126,7 @@ __attribute__((export_name("train_records"))) u32 train_records(void) {
 __attribute__((export_name("update_features"))) int update_features(void) { return UPDATE_FEATURES; }
 __attribute__((export_name("update_model"))) int update_model(float bias, float w0, float w1, float w2,
                                                                float w3, float w4, float w5, float w6) {
-  if (F || policy != TEMPORAL) return 0;
+  if (F || refboard || policy != TEMPORAL) return 0;
   update_bias = bias;
   update_weights[0] = w0;
   update_weights[1] = w1;
@@ -196,12 +200,14 @@ static void initial(void) {
     for (int x = 0; x < X; x++, b++) {
       Cell *p = cells + b;
       p->valid = !p->adjacent;
+      p->ceiling = 0;
       states[b] = p->valid ? 0 : UNKNOWN | BLOCKED;
       known += p->valid;
       for (int v = y * S; v < lo(H, (y + 1) * S); v++)
         for (int u = x * S; u < lo(W, (x + 1) * S); u++) {
           int i = v * W + u;
           old[i] = img[i];
+          if (p->valid) p->ceiling = hi(p->ceiling, green(img[i]));
           clean[i] = mem[i] = anchor[i] =
               p->valid ? img[i] : ((u + v) % 15 < 3 ? 0xffa8adab : 0xffc1c6c4);
         }
@@ -410,8 +416,332 @@ static int review_tile(int x, int y, int ms, int scene, int light) {
   return request && pending;
 }
 
+// An occupied tile can stay locked indefinitely if we try to reconstruct
+// an entire exposed board from just high-contrast stroke pixels. Once the
+// local surface is verified, resample it in full colour, including subpixel
+// edges, weak ink and background. Never authorize through a moving mask,
+// a solid object, an erasure in progress or a pending camera cut.
+static int resample(int x, int y, int b, int ms, int age) {
+  Cell *p = cells + b;
+  if (p->adjacent || mask_ms < p->moved || age > 1100 + lag ||
+      p->still < 2 || ms - p->moved < write_ms || p->lost_at >= 0)
+    return 0;
+  // Thin strokes can occupy a whole cell at low resolution. Reject groups
+  // of newly dense cells instead of deciding on one letter at a time.
+  int dense = 0;
+  for (int v = hi(0,y-1); v <= lo(Y-1,y+1); ++v)
+    for (int u = hi(0,x-1); u <= lo(X-1,x+1); ++u)
+      dense += cells[v * X + u].dense;
+  if (dense) return 0;
+  // Re-exposure to a brighter board may also be an erasure. Require
+  // the slower confirmation and a mask taken after the first observation.
+  if ((p->ratio || p->held) && (ms - p->moved < erase_ms || mask_ms <= p->moved + 40))
+    return 0;
+  int xe = lo(W, (x + 1) * S), ye = lo(H, (y + 1) * S);
+  for (int v = y * S; v < ye; v++)
+    for (int i = v * W + x * S, end = v * W + xe; i < end; i++) {
+      // Invalidate all partial stroke decisions on the replaced surface.
+      candidate[i] = 0;
+      mem[i] = anchor[i] = img[i];
+    }
+  if (p->held || p->wide || p->cool || p->ratio) states[b] |= RECHECK;
+  p->ceiling = hi(p->ceiling, p->bright);
+  p->held = p->live = p->cool = p->revisit = 0;
+  return 1;
+}
+
+// Illumination can change between two observations of the same bare board.
+// Match the paper level inside a hold to the reliable surface around it.
+// Solve for a scalar offset only. No spatial filtering of the image, no
+// changes to visible tiles or to the evidence used to verify the next frame.
+static int channel(int c) { return hi(0, lo(255, c)); }
+static void match_light(void) {
+  if (policy != TEMPORAL || training_records || learned_update || polarity < 0 ||
+      !people || S < 6 || warning) return;
+  // preview is scratch until compose(). Collect only positions on the board
+  // with a trustworthy, light paper estimate. Exclude rails, unobserved
+  // areas and dark/highly textured surfaces from the boundary conditions.
+  int count = 0;
+  for (int y = 0, b = 0; y < Y; ++y)
+    for (int x = 0; x < X; ++x, ++b) {
+      Cell *p = cells + b;
+      p->level = p->field = 0;
+      if (!p->valid || x*S < left || y*S < top ||
+          (x+1)*S > right || (y+1)*S > bottom) continue;
+      int high = 0, low = 255, sum = 0, n = 0;
+      for (int v = y*S; v < (y+1)*S; v+=2)
+        for (int i = v*W+x*S, end = i+S; i < end; i+=2) {
+          int a = green(clean[i]);
+          high = hi(high, a);
+          low = lo(low, a);
+          sum += a;
+          n++;
+        }
+      if (high < 116 || high - low > 112 || high*n - sum > 24*n) continue;
+      // Keep the fine ink out of the estimate of paper reflectance.
+      if (high - low > 8) {
+        sum = n = 0;
+        for (int v = y*S; v < (y+1)*S; v+=2)
+          for (int i = v*W+x*S, end = i+S; i < end; i+=2) {
+            int a = green(clean[i]);
+            if (a >= high-8) { sum += a; ++n; }
+          }
+      }
+      p->field = p->level = (sum*16 + n/2) / n;
+      // Dilation protects the estimate, but is not itself evidence that
+      // measured ink in an adjacent cell has disappeared from view.
+      if ((p->adjacent || (states[b] & BLOCKED)) &&
+          (p->person || p->ratio || p->dim || p->held)) preview[count++] = b;
+    }
+  // A stroke can occupy every sample in a cell. If brighter paper is
+  // present on opposing sides, use it as the illuminant, never the stroke.
+  // Read the original field in this pass to keep the test order invariant.
+  for (int b = 0; b < X*Y; ++b) {
+    Cell *p = cells + b;
+    if (!p->level) continue;
+    int x = b % X, cross = 0;
+    if (x > 0 && x+1 < X) cross = lo(p[-1].field, p[1].field);
+    if (b >= X && b+X < X*Y) cross = hi(cross, lo(p[-X].field, p[X].field));
+    if (cross - p->level > 6*16) p->level = cross;
+  }
+  for (int b = 0; b < X*Y; ++b) cells[b].field = cells[b].level;
+  // Hold measured levels fixed around the occlusion. Alternating sweeps
+  // remove the directional bias of a single in-place relaxation.
+  for (int k = 0; k < 36; ++k)
+    for (int j = 0; j < count; ++j) {
+      int b = preview[(k&1) ? j : count-1-j], x = b % X;
+      Cell *p = cells+b;
+      int a = x > 0 ? p[-1].field : 0;
+      int d = x+1 < X ? p[1].field : 0;
+      int u = b >= X ? p[-X].field : 0;
+      int v = b+X < X*Y ? p[X].field : 0;
+      int num = !!a + !!d + !!u + !!v;
+      if (num >= 2) {
+        int target = (a+d+u+v+num/2)/num;
+        p->field = hi(p->level-640, lo(p->level+640, target + (target-p->field)*3/4));
+      }
+    }
+  for (int j = 0; j < count; ++j) {
+    int b = preview[j], x = b % X, y = b / X;
+    Cell *p = cells+b;
+    int delta = p->field - p->level;
+    if (absval(delta) < 16) continue;
+    delta = (delta + (delta >= 0 ? 8 : -8))/16;
+    for (int v = y*S; v < (y+1)*S; v++)
+      for (int i = v*W+x*S, end = i+S; i < end; i++) {
+        u32 z = clean[i];
+        clean[i] = (z & 0xff000000u) | channel((int)(z & 255)+delta) |
+                   (channel(green(z)+delta)<<8) | (channel((int)((z>>16)&255)+delta)<<16);
+      }
+  }
+}
+
+// Optional empty-board calibration for a fixed camera. The reference has no
+// ink. Store each measured stroke in board coordinates so a camera bump
+// cannot leave a second copy behind. Only the current frame and past
+// observations enter the reconstruction. The hand estimate is a separate UI layer.
+
+static u8 *gone, *cover;
+static int offset_x, offset_y;
+__attribute__((export_name("blank_ptr"))) u32 blank_ptr(void) {
+  if (F || training_records || learned_update || policy != TEMPORAL || W < 320 || H < 180 || W > 2*H || H > W)
+    return 0;
+  u32 *base = (u32 *)(candidate + N);
+  int pages = ((u32)(base+2*N)+2*N+65535u)>>16;
+  int need = pages - (int)__builtin_wasm_memory_size(0);
+  if (need > 0 && __builtin_wasm_memory_grow(0,need) == (u32)-1) return 0;
+  refboard=base;
+  paper=base+N;
+  gone=(u8 *)(base+2*N);
+  cover=gone+N;
+  offset_x=offset_y=0;
+  return (u32)base;
+}
+
+// The seek archive is in board coordinates. Only prime a freshly
+// initialized, calibrated board. No offsets or masks are carried over.
+__attribute__((export_name("paper_ptr"))) u32 paper_ptr(int prime) {
+  if (!refboard || (prime && F)) return 0;
+  if (prime) paper_seeded = 1;
+  return (u32)paper;
+}
+
+static int registration_error(int dx, int dy) {
+  int d=0;
+  // Compare the fixed hardware above the board, ignoring the lecturer.
+  int hop=hi(1,W/330);
+  for (int y=H/55; y<H/8; y+=hop)
+    for (int x=W*42/100; x<W*53/100; x+=hop) {
+      int i=y*W+x;
+      d+=absval(green(refboard[i])-green(img[i+dy*W+dx]));
+    }
+  return d;
+}
+static void register_board(void) {
+  int best=registration_error(offset_x,offset_y), bx=offset_x, by=offset_y;
+  int r=hi(2,W/45), ry=hi(1,H/210);
+  for (int y=-ry;y<=ry;++y)
+    for(int x=-r;x<=r;++x) {
+      int d=registration_error(x,y);
+      // Ignore improvement smaller than quantization noise.
+      if (d*100 < best*98) {best=d;bx=x;by=y;}
+    }
+  offset_x=bx; offset_y=by;
+}
+static int dark_obj(u32 a, int g, int b) {
+  int red=a&255,blue=(a>>16)&255;
+  return g<hi(67,b-73) || (red-g>27 && red-blue>39) || g<36;
+}
+static int across(int i, int step) {
+  return lo(green(img[i-step]),green(img[i+step]));
+}
+static int real_surface(int ms) {
+  if (!F) {
+    for(int i=0;i<N;++i) {if(!paper_seeded)paper[i]=refboard[i]; gone[i]=0;}
+    known=X*Y;
+  }
+  register_board();
+  int dx=offset_x, dy=offset_y, off=dx+dy*W;
+  int rad=hi(2,(W+150)/305), q=hi(2,rad*3/4);
+  int bucket=hi(3,(W+120)/250), cols=(W+bucket-1)/bucket;
+  int xa=hi(left,W*88/1280+dx), xb=lo(right,W*1156/1280+dx);
+  int ya=hi(top,H*102/720+dy), yb=lo(bottom,H*595/720+dy);
+  int total=cols*((H+bucket-1)/bucket);
+  for(int k=0;k<total;k++) cover[k]=0;
+  for(int k=0;k<X*Y;++k) {
+    Cell *c=cells+k;
+    c->mean=green(refboard[(k/X)*S*W+(k%X)*S]);
+    c->valid=1;c->dirty=1;states[k]=0;
+  }
+  // Use the most recent person mask to increase sensitivity to a moving
+  // sleeve. A stale or oversized mask alone cannot suppress a thin stroke.
+  for(int y=ya;y<yb;y+=bucket)
+    for(int x=xa;x<xb;x+=bucket) {
+      int n=0,m=0,black=0;
+      int owner=cells[(y/S)*X+x/S].person;
+      for(int v=y;v<lo(y+bucket,yb);v+=2)
+        for(int u=x;u<lo(x+bucket,xb);u+=2) {
+          int i=v*W+u;
+          u32 a=img[i];int g=green(a);
+          n+=dark_obj(a,g,green(refboard[i-off])); black+=g<47;
+          ++m;
+        }
+      cover[(y/bucket)*cols+x/bucket]=(n*10>=m*(owner?5:6)) | (black*10>=m*8?4:0);
+    }
+  // Mark the interior of the foreground and its anti-aliased fringe.
+  for(int y=ya;y<yb;y+=bucket)
+    for(int x=xa;x<xb;x+=bucket) {
+      int k=(y/bucket)*cols+x/bucket;
+      int n=0;
+      for(int a=-cols;a<=cols;a+=cols)
+        for(int b=-1;b<=1;++b)n+=(cover[k+a+b]&1);
+      if(n>=2 || (cover[k]&1))cover[k]|=2;
+    }
+  // Spectacles: the frame is narrow and high contrast, and can look
+  // like pen strokes. A broad cluster of very dark tiles indicates
+  // hair or a face. Freeze new commits within reach of the eyeglass rim.
+  // The grip and the marker lack this large dark core.
+  int reach=hi(3,(W*39/1280+bucket-1)/bucket);
+  for(int y=ya;y<yb;y+=bucket)
+    for(int x=xa;x<xb;x+=bucket) {
+      int k=(y/bucket)*cols+x/bucket;
+      if (!(cover[k]&4)) continue;
+      int dark=0;
+      for(int a=-cols;a<=cols;a+=cols)
+        for(int b=-1;b<=1;++b)dark+=!!(cover[k+a+b]&4);
+      if(dark<8)continue;
+      // A dark palm can cover three tiles. Require density across a much
+      // wider neighbourhood and enough dark columns to support a head.
+      int span=0,mass=0;
+      int half=hi(4,(W*34/1280+bucket/2)/bucket);
+      int rows=hi(3,half*5/7);
+      for(int u=hi(0,x/bucket-half);u<=lo(cols-1,x/bucket+half);u++){
+        int votes=0;
+        for(int v=hi(0,y/bucket-rows);v<=lo((H-1)/bucket,y/bucket+rows);v++)
+          votes+=!!(cover[v*cols+u]&4);
+        mass+=votes; span+=(votes>=rows);
+      }
+      if(span<half+2 || mass*2<(2*half+1)*(2*rows+1))continue;
+      int ry=reach*2/3;
+      for(int v=hi(0,y/bucket-ry);v<=lo((H-1)/bucket,y/bucket+ry);++v)
+        for(int u=hi(0,x/bucket-reach);u<=lo(cols-1,x/bucket+reach);++u)
+          cover[v*cols+u]|=8;
+    }
+  // Local opposed samples cancel smooth shadows. The best cross section
+  // keeps faint ink and diagonals, even in the first exposed video frame.
+  int events=0;
+  for(int y=ya;y<yb;y+=bucket)
+    for(int x=xa;x<xb;x+=bucket) {
+      int k=(y/bucket)*cols+x/bucket;
+      int b=(y/S)*X+x/S;
+      if(cover[k]&10) {states[b]|=BLOCKED;continue;}
+      for(int v=y;v<lo(y+bucket,yb);v++)
+        for(int i=v*W+x, end=v*W+lo(x+bucket,xb);i<end;i++) {
+          int j=i-off;
+          u32 raw=img[i],blank=refboard[j];
+          int g=green(raw), r=raw&255, blue=(raw>>16)&255, white=green(blank);
+          int diff=hi(hi(across(i,rad),across(i,rad*W)),
+                      hi(across(i,q*(W+1)),across(i,q*(W-1))))-g;
+          // A faint or isolated change can be a compression ripple in a
+          // moving shadow. Keep its antialiasing when it belongs to a line.
+          if (diff>=3 && diff<14) {
+            int near=0;
+            for (int a=-1; a<=1; ++a) for (int u=-1;u<=1;++u) {
+              int id=i+W*a+u;
+              int center=green(img[id]);
+              near+=(hi(hi(across(id,rad),across(id,rad*W)),
+                        hi(across(id,q*(W+1)),across(id,q*(W-1))))-center>=9);
+            }
+            if (near<2) diff=0;
+          }
+          int risk=dark_obj(raw,g,white);
+          // Test the dark core of nearby objects, independently of the
+          // detector's latency. Isolated thin lines do not fill a patch.
+          if(diff>2 && ((cover[k-cols-1] | cover[k-cols] | cover[k-cols+1] |
+                        cover[k-1] | cover[k+1] | cover[k+cols-1] | cover[k+cols] | cover[k+cols+1]) & 2)) {
+            int foreign=0;
+            for(int a=-2;a<=2;++a)for(int u=-2;u<=2;++u){
+              u32 z=img[i+(W*a+u)*rad]; int c=green(z);
+              foreign+=dark_obj(z,c,white);
+            }
+            if(foreign>=3) continue;
+          }
+          if (diff>=3 && r-g<25 && g>=32 && g+diff>hi(87,white-51) &&
+              (!risk || diff>=22)) {
+            // Estimate surrounding paper colour independently of the
+            // stroke orientation to retain crossings and feathered edges.
+            int hi1=0,hi2=0;
+            for(int a=-1;a<=1;++a)for(int u=-1;u<=1;++u){
+              int c=green(img[i+(W*a+u)*rad]);
+              if(c>=hi1){hi2=hi1;hi1=c;}else if(c>hi2)hi2=c;
+            }
+            int v0=lo(white-18,hi(diff,hi2-g-1));
+            int dr=hi(-26,lo(12,(r-g)-((int)(blank&255)-white)));
+            int db=hi(-12,lo(32,(blue-g)-((int)((blank>>16)&255)-white)));
+            int red=channel((int)(blank&255)-v0+(dr*lo(v0,26))/26);
+            int bl=channel((int)((blank>>16)&255)-v0+(db*lo(v0,26))/26);
+            u32 ink=0xff000000u|red|((white-v0)<<8)|(bl<<16);
+            if (absval(green(paper[j])-green(ink))>6) {
+              states[b]|=WRITTEN; ++events;
+            }
+            paper[j]=ink; gone[j]=0;
+          } else if(paper[j]!=blank && !risk && g>white-40) {
+            if(++gone[j]>=2){paper[j]=blank;gone[j]=0;states[b]|=REMOVED;}
+          }
+        }
+    }
+  for(int v=0;v<H;v++) {
+    int src=hi(0,lo(H-1,v-dy))*W;
+    for(int u=0;u<W;u++)clean[v*W+u]=paper[src+hi(0,lo(W-1,u-dx))];
+  }
+  F++; visited=X*Y; previous_ms=ms;
+  if (ms-ask_ms>=560) {ask_ms=ms;return 1;}
+  return 0;
+}
+
 /* Per-frame sampling estimates local motion and brightness changes. */
 __attribute__((export_name("step"))) int step(int ms) {
+  if(refboard) return real_surface(ms);
   if (training_records)
     for (int i = 0; i < N; i++) training_records[i * UPDATE_FEATURES] = 0;
   if (!F) {
@@ -429,7 +759,7 @@ __attribute__((export_name("step"))) int step(int ms) {
   for (int y = 0, b = 0; y < Y; y++)
     for (int x = 0; x < X; x++, b++) {
       Cell *p = cells + b;
-      int n = 0, changed = 0, peak = 0, d = 0, light = 0, motion = 0;
+      int n = 0, changed = 0, peak = 0, d = 0, light = 0, motion = 0, solid = 0, bright = 0;
       int xe = lo((x + 1) * S, W), ye = lo((y + 1) * S, H);
       int x0 = lo(x * S + (F & 1), xe - 1), y0 = lo(y * S + ((F >> 1) & 1), ye - 1);
       for (int v = y0; v < ye; v += 2)
@@ -439,6 +769,9 @@ __attribute__((export_name("step"))) int step(int ms) {
           changed += dist > 25;
           peak = hi(peak, dist);
           light += green(z);
+          // Measure foreground against the last reference, not the moving frame.
+          solid += polarity * (green(anchor[i]) - green(a)) >= 36;
+          bright = hi(bright,green(a));
           motion += vdiff(a, old[i], 0) > 20;
           d += lo(32, hi(-32, green(a) - green(anchor[i])));
           n++;
@@ -446,6 +779,9 @@ __attribute__((export_name("step"))) int step(int ms) {
       p->ratio = p->valid ? 100 * changed / n : 0;
       p->shift = p->valid ? d / n : 0;
       p->mean = light / n;
+      p->dense = p->valid && solid * 5 >= n * 2;
+      p->bright = bright;
+      p->dim = p->valid && p->ceiling > bright + 9;
       blur += motion * 8 > n;
       if (motion * 8 > n)
         p->moved = ms;
@@ -454,10 +790,11 @@ __attribute__((export_name("step"))) int step(int ms) {
       if (!p->valid || peak > 28 || changed > 1 || p->lost_at >= 0)
         grow(x, y, 1);
     }
-  int board_vote = 0, lighter = 0, darker = 0;
+  int board_vote = 0, lighter = 0, darker = 0, dimmed = 0;
   for (int y = 0, b = 0; y < Y; y++)
     for (int x = 0; x < X; x++, b++) {
       Cell *p = cells + b;
+      dimmed += p->dim && !p->adjacent;
       if (p->hide && avg(x, y, 0) >= (policy == RELAXED ? 75 : 55)) {
         grow(x, y, 0);
         big++;
@@ -513,7 +850,34 @@ __attribute__((export_name("step"))) int step(int ms) {
       // Rescue residual silhouettes if a later mask confirms a stable empty scene.
       int recheck = clear && departed && p->still >= 3 && mask_ms >= p->moved && age <= 600 + lag;
       if (p->wide) states[b] |= WIDE;
-      if (policy >= SYMMETRIC && p->valid && (p->wide || p->held) &&
+      int local = policy == TEMPORAL && !training_records && !learned_update && p->valid &&
+                  x * S >= left && (x + 1) * S <= right && y * S >= top && (y + 1) * S <= bottom;
+      // A hand can shade the white surface well beyond its segmentation.
+      // Detect coherent falls in the local white level, even when the shadow
+      // moves more slowly than the motion threshold. The reference must not
+      // darken with each step. A change across the camera is handled separately.
+      if (local && p->dim && polarity > 0 && p->ceiling > 115 && dimmed * 3 < blocks) {
+        int dark = 0;
+        for (int v = hi(0,y-1); v <= lo(Y-1,y+1); ++v)
+          for (int u = hi(0,x-1); u <= lo(X-1,x+1); ++u)
+            dark += cells[v * X + u].dim;
+        if (dark >= 7) {
+          p->cool = 1;
+          p->held = 1;
+          p->lost_at = -1;
+          states[b] |= BLOCKED;
+          uncertain++;
+          for (int v = y*S; v < (y+1)*S; v++)
+            for (int i = v*W+x*S, end = i+S; i < end; i++) candidate[i] = 0;
+          continue;
+        }
+      }
+      if (local && big * 3 < blocks && cut_since < 0 && resample(x,y,b,ms,age)) {
+        visited++;
+        continue;
+      }
+      if (policy >= SYMMETRIC && p->valid &&
+          (p->wide || p->held || (local && (p->adjacent || p->dense || mask_ms < p->moved))) &&
           x * S < right && (x + 1) * S > left && y * S < bottom && (y + 1) * S > top) {
         local_review |= review_tile(x, y, ms, big * 3 >= blocks, avg(x, y, 1));
         continue;
@@ -555,6 +919,7 @@ __attribute__((export_name("step"))) int step(int ms) {
         for (int i = v * W + x * S, end = v * W + xe; i < end; i++) {
           u32 a = img[i], z = mem[i];
           if (!observed) {
+            p->ceiling = hi(p->ceiling,green(a));
             anchor[i] = mem[i] = a;
             continue;
           }
@@ -592,6 +957,7 @@ __attribute__((export_name("step"))) int step(int ms) {
       p->live = hasInk;
     }
   publish(big * 3 < blocks);
+  if (big * 3 < blocks) match_light();
   previous_ms = ms;
   for (int i = 0; i < N; i++)
     old[i] = img[i];
@@ -608,7 +974,7 @@ __attribute__((export_name("step"))) int step(int ms) {
   // Coalesce local requests during sustained foreground motion. A newly
   // exposed board still gets the normal departure / sudden-change checks.
   if (ms - ask_ms >= 400 &&
-      ((cut_since >= 0 && mask_ms < cut_since) || (local_review && (!people || age >= 1100)) ||
+      ((cut_since >= 0 && mask_ms < cut_since) || (local_review && (!people || age >= 600)) ||
        (known < blocks && age >= 480) || (ask >= 6 && age >= 700) || (departure && age >= 420) ||
        (sudden && age > 800) || (age >= 2100) || (ask > 0 && age >= 1200))) {
     ask_ms = ms;
@@ -621,6 +987,7 @@ __attribute__((export_name("step"))) int step(int ms) {
 // displayed frame. Never feed the same image into step() twice. Unknown
 // cells must already be stable, and the foreground mask must be clear there.
 __attribute__((export_name("finish"))) void finish(int ms) {
+  if (refboard) return;
   if (!F || ms != mask_ms || warning)
     return;
   for (int y = 0, b = 0; y < Y; y++)

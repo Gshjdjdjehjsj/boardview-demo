@@ -176,3 +176,54 @@ dialog .file-button:focus-within { outline: 2px solid var(--emphasis); outline-o
 @media (max-width: 340px) {
   .brand-label { display: none; }
 }
+
+/* Keep both loupes and the primary controls within a laptop viewport. */
+@media (min-width: 881px) {
+  .top-inner { min-height: 56px; }
+  .workspace { padding-block: 20px 30px; }
+  .intro { margin-bottom: 16px; }
+  .intro h1 { font-size: clamp(30px, 2.8vw, 38px); }
+  .panel-bar { min-height: 44px; }
+  .section-bar { min-height: 50px; }
+  .chat { height: clamp(540px, calc(100dvh - 166px), 760px); min-height: 0; position: sticky; top: 12px; }
+}
+@media (max-width: 530px) {
+  .intro h1 { font-size: 26px; }
+  .workspace { padding-block: 15px 22px; }
+  .intro { margin-bottom: 13px; }
+  .intro .primary-button { min-height: 36px; padding-inline: 10px; }
+  .panel-bar { min-height: 43px; }
+}
+
+.speech-line { margin:-5px 20px 14px 34px; color:var(--ink); font-size:13px; line-height:1.6; overflow-wrap:anywhere; }
+.speech-prefs { display:flex; gap:14px; flex-wrap:wrap; }
+.speech-prefs label { flex:1 1 145px; display:grid; gap:5px; }
+.speech-prefs select { width:100%; }
+.auto-capture { display:flex; align-items:center; gap:8px; }
+.auto-capture input[type="checkbox"] { width:16px; height:16px; margin:0; padding:0; accent-color:var(--emphasis); }
+.evidence { max-width:100%; color:var(--muted); font-size:12px; }
+.evidence summary { cursor:pointer; text-align:right; }
+.evidence img { display:block; width:min(100%,350px); margin-block:5px; border-radius:5px; }
+.evidence p { max-height:160px; overflow-y:auto; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.65; }
+.speech-line summary { cursor:pointer; font-size:12px; color:var(--muted); }
+.speech-line p { margin:4px 0 0; }
+
+/* Personal demo only. Keep chat controls and the four panes in place. */
+.key-panel { padding:12px 18px 11px; background:#f7fafc; border-bottom:1px solid var(--line); }
+.key-line { display:flex; gap:8px; align-items:center; justify-content:space-between; }
+.key-line input#ai-key { flex:1; width:0; height:35px; font-size:13px; padding:7px 10px; }
+.key-line input::placeholder { color:#626f7b; }
+#ai-hint { font-size:11.5px; margin-top:6px; line-height:1.5; }
+#ai-state { color:var(--emphasis); font-size:12px; font-weight:600; }
+#ai-session { min-height:26px; }
+#ai-forget { padding:0 5px; min-height:26px; font-size:12px; }
+#ai-panel[data-state="ok"] #ai-state { color:#126956; }
+#ai-panel[data-state="error"] :is(#ai-state,#ai-hint) { color:#9a4025; }
+#ai-panel:has(#ai-entry[hidden]) { padding-block:7px; }
+#ai-panel:has(#ai-entry[hidden]) #ai-hint { margin-top:2px; }
+@media(max-width:530px){
+  .key-panel { padding-inline:12px; }
+  .key-line input#ai-key { font-size:16px; }
+  .key-line input#ai-key::placeholder { font-size:13px; }
+  .chat:has(.key-panel) { min-height:520px; }
+}

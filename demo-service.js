@@ -1,25 +1,55 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// Offline retrieval uses time-filtered class notes and verified image matches.
+// General image understanding requires the configured multimodal service.
+export function localAnswer(payload) {
+  const answer = searchLesson(payload);
+  const found = payload.boardMatches;
+  if (!payload.rawImage || !Array.isArray(found) || !found.length) return answer;
+  return answer + '\n\n当前画面匹配到' + found.slice(-3).join('、') + '。';
+}
 
-function example({ question, notes, sample }) {
-  if (sample && /增广|矩阵|方程/.test(question)) {
-    return '增广矩阵把方程组的系数和等号右边的常数写在同一张表里。\n\n'
-      + '样片最后左侧板书的两行是 [1, 0 | 1] 和 [0, 1 | 3]。'
-      + '第一行表示 1x + 0y = 1，第二行表示 0x + 1y = 3，因此 x = 1、y = 3。';
+function searchLesson({question='', transcript=[], notes='', time, kind, live=false}) {
+  const at = t => Math.floor(t/60) + ':' + String(Math.floor(t%60)).padStart(2,'0');
+  const now = Number.isFinite(time) ? time : 0;
+  const spoken = transcript.filter(c => c?.text && (live || c.end <= now));
+  const points = (notes || '').split('\n').filter(Boolean);
+  const matches = points.filter(s => /^【\d+:\d\d】/.test(s));
+  const quoted = spoken.slice(-2).map(c => c.text).join(' ');
+  const summary = /总结|回顾|从头|到现在|整节|梳理|全过程|主要内容|拆解|步骤|summary/i.test(question);
+  const earlier = /开头|最早|最初|第一句|一开始|最开始/.test(question);
+  if (/预补|手势|红线|遮挡|校正|两种模式|两个模式/.test(question)) {
+    return '完整课堂适合从头听课和随堂提问。常规课堂短片展示自然遮挡下的板书恢复，手势预补演示会暂时遮住笔尖和新笔迹。\n\n看下方两格特写，握笔动作提供临时的红色估计线，笔迹重新露出后再用真迹校正。提问时附上的净板书会排除估计线。';
   }
-  if (sample && /推导|消元|步骤|为什么/.test(question)) {
-    return '从片末左边的矩阵读起。先找到竖线，左边两列分别对应 x 和 y，右边是方程等号右侧的数。'
-      + '\n\n第一行 [1, 0 | 1] 只剩下 x，读作 x = 1。第二行 [0, 1 | 3] 只剩下 y，读作 y = 3。';
+  if (earlier && spoken.length)
+    return '开头的讲课原文\n' + spoken.slice(0,3).map(c => '[' + at(c.start) + '] ' + c.text).join('\n');
+  if (matches.length) {
+    const key = /维度|几何|维数|平面|直线|点|空间|x\s*=\s*1/i.test(question) ? /几何|维|平面|直线|空间/
+      : /线性|一次|次数|平方/.test(question) ? /线性|一次|次数|平方/
+      : /矩阵|系数|竖线/.test(question) ? /矩阵|系数|竖线/ : null;
+    const relevant = key && matches.filter(s => key.test(s));
+    const result = summary ? matches : relevant?.length ? relevant.slice(-4) : matches.slice(-2);
+    return (summary ? '从开头到 ' + at(now) + ' 的课堂要点' : '截至 ' + at(now) + '，相关讲解如下') +
+      '\n' + result.join('\n') + (quoted ? '\n\n刚才的原话\n“' + quoted + '”' : '');
   }
-  if (notes && !sample) {
-    return '已在本机载入课堂资料。这个公开演示使用预设的线性代数回复，服务器版可把你导入的资料交给 DeepSeek 回答。';
+  if (!spoken.length && !points.length) return kind === 'matrix' && now < 6
+    ? '老师刚开始上课，还没有完整的讲课句子。等老师开口后再问，右侧会跟着播放时间更新。'
+    : '当前还没有可检索的讲课内容。请先播放有声录像，或添加字幕和笔记。';
+  if (summary && spoken.length) {
+    const stride = Math.max(1, Math.ceil(spoken.length / 8));
+    return '按时间回顾讲课原文\n' + spoken.filter((c,i) => i%stride === 0 || i === spoken.length-1)
+      .map(c => '['+at(c.start)+'] '+c.text).join('\n');
   }
-  return '这是公开演示的示例答疑。试试「解释增广矩阵」或「拆解当前推导」，可以看到流式回复效果。';
+  const terms = question.toLowerCase().match(/[a-z0-9]{2,}|[\u4e00-\u9fa5]{2}/g) || [];
+  const found = spoken.map(c => '[' + at(c.start) + '] ' + c.text).concat(points)
+    .filter(s => terms.some(term => s.toLowerCase().includes(term)));
+  return (found.length ? '找到这些相关内容\n' + found.slice(-6).join('\n') : '最近的讲课内容\n' + (quoted || points.slice(-3).join('\n')))
+    + '\n\n本机可查找原文和课堂笔记。看图分析和自由追问需要启用联网答疑。';
 }
 
 export function streamDemo(payload, signal) {
   const encoder = new TextEncoder();
   const packets = [
-    ...example(payload).match(/[\s\S]{1,4}/gu).map(text => ({ type: 'delta', text })),
+    ...localAnswer(payload).match(/[\s\S]{1,12}/gu).map(text => ({ type: 'delta', text })),
     { type: 'done' },
   ];
   let timer, abort, index = 0;
@@ -40,7 +70,7 @@ export function streamDemo(payload, signal) {
         if (index === packets.length) {
           cleanup();
           controller.close();
-        } else timer = setTimeout(next, 25);
+        } else timer = setTimeout(next, 12);
       }
       next();
     },
