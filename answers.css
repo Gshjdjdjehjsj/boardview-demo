@@ -28,18 +28,12 @@
 .bv-table :is(th,td) { text-align:left; padding:6px 9px; min-width:4.8em; border-bottom:1px solid #e4eaf0; }
 .bv-table th { background:#f2f6fa; font-weight:650; }
 .bv-table tr:last-child td { border-bottom:0; }
-.bv-answer .bv-moment { margin:0; padding:12px 0; min-width:0; }
-.bv-answer .bv-moment:last-child { padding-bottom:0; }
-.bv-answer .bv-moment + .bv-moment { border-top:1px solid #e1e8ef; }
-.bv-answer .bv-moment > * + * { margin-top:.45em; }
-.bv-moment-head { display:flex; gap:5px 9px; align-items:baseline; flex-wrap:wrap; }
-.bv-moment-quote { flex:1 1 125px; min-width:0; }
-.bv-moment-title { flex:1 1 125px; min-width:0; font-weight:660; font-size:14.5px; line-height:1.55; color:#19324b; }
-.bv-time { border:1px solid #dce8f2; display:inline-flex; align-items:center; gap:6px;
-  padding:3px 7px; line-height:1.4; font-weight:630; font-size:12px; font-variant-numeric:tabular-nums;
-  font-family:inherit; background:#f0f6fb; color:#28577e; white-space:nowrap; border-radius:5px; }
-button.bv-time::before { content:''; border-block:4px solid transparent; border-left:6px solid currentColor; }
-button.bv-time:hover, button.bv-time:focus-visible { color:#143f64; border-color:#8ab0cf; background:#e3f0fb; }
+.bv-answer button.bv-time {
+  display:inline; appearance:none; margin:0; padding:0; border:0; background:transparent;
+  color:inherit; font:inherit; letter-spacing:inherit; vertical-align:baseline;
+  text-decoration:underline dotted #6d8ba6; text-underline-offset:.2em;
+}
+.bv-answer button.bv-time:is(:hover,:focus-visible) { color:#174d7b; text-decoration:underline; }
 .bv-equation { display:flex; flex-wrap:wrap; justify-content:safe center; align-items:center; gap:4px .65em;
   margin:.57em 0; background:#f4f8fb; color:#193c5c; border:1px solid #e3ebf2; border-radius:7px;
   padding:10px 8px; line-height:1.6; white-space:normal; }

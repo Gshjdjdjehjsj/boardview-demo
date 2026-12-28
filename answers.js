@@ -11,23 +11,34 @@
   const text = (el, value) => { el.textContent = value; return el; };
   const plain = str => str.replace(/&(amp|lt|gt|quot|#39);/g,
     (_,k)=>({amp:'&',lt:'<',gt:'>',quot:'"','#39':"'"}[k]));
-  const format = t => Math.floor(t/60) + ':' + String(t%60).padStart(2,'0');
   const sec = s => s.split(/[:：]/).reduce((v,n)=>60*v+Number(n),0);
-  // Timestamps are recognised only as headings, bracketed references or
-  // ranges. A ratio in the middle of a sentence is ordinary text.
-  const clock = /^(?:\*\*|__)?(?:[【[(（]\s*)?((?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d)(?:\s*(?:[-~–—−～至到]|->)\s*((?:\d{1,2}[:：])?\d{1,3}[:：][0-5]\d))?(?:\s*[\]】）)])?(?:\*\*|__)?(?=$|[：:\s，,、.·|｜—–-])/;
-  function moment(raw) {
-    const [first,...lines]=raw.trim().split('\n');
-    const line=first.replace(/^((?:\*\*|__)?[【[(（][\d:：]+[\]】）)])(?=[^\s*_:：])/,'$1 ');
-    const m=clock.exec(line);
-    if (!m || (!m[2] && !/[【[(（]/.test(m[0]))) return null;
-    const start=sec(m[1]), end=m[2]?sec(m[2]):null;
-    if (end!==null && end<start) return null;
-    let title=line.slice(m[0].length).replace(/^[ \t:：，,、·｜|—–-]+/,'').trim();
-    if ((m[0].match(/\*\*|__/g)||[]).length===1)
-      title=title.replace(/\*\*|__/,'').trim();
-    title=title.replace(/^\*\*(.*?)\*\*$/,'$1').trim();
-    return {start,end,title,rest:lines.join('\n').trim()};
+  // Only decorate existing text. The model's Markdown determines the entire
+  // structure, regardless of which timestamps occur in a reply.
+  const stamp = /(?:\d{1,2}[:：][0-5]\d|\d{1,3})[:：][0-5]\d/.source;
+  const clock = new RegExp('(?<![\\w:=+*/])('+stamp+')(?:[ \\t]*(?:->|[-~–—−～至到])[ \\t]*('+stamp+'))?(?!\\w|[:：]\\d)','g');
+  function appendProse(to, value, opts) {
+    let pos=0;
+    if (typeof opts.seek==='function' && Number.isFinite(opts.until)) {
+      for (const match of value.matchAll(clock)) {
+        const [label,from,through]=match;
+        const at=match.index, after=at+label.length;
+        // A single bare m:ss could equally well be a ratio. Only square
+        // brackets designate a single timestamp in classroom transcripts.
+        if(!through && !(value[at-1]==='[' && value[after]===']') &&
+                       !(value[at-1]==='【' && value[after]==='】')) continue;
+        const start=sec(from), end=through?sec(through):start;
+        if(end<start || end>opts.until) continue;
+        if(pos<at)to.append(document.createTextNode(value.slice(pos,at)));
+        const jump=text(tag('button','bv-time'),label);
+        jump.type='button';
+        jump.title='从 '+from+' 回放';
+        jump.setAttribute('aria-label',label+'，'+jump.title);
+        jump.onclick=()=>opts.seek(start);
+        to.append(jump);
+        pos=after;
+      }
+    }
+    if(pos<value.length)to.append(document.createTextNode(value.slice(pos)));
   }
   function cleanMath(s) {
     return s.replace(/\\(?:text|mathrm|mathbf|operatorname)\s*\{([^{}]*)\}/g,'$1')
@@ -105,56 +116,23 @@
       const segs=plain(s).split(/\uE170(\d+)\uE171/g);
       for(let i=0;i<segs.length;i++){
         if(i%2) { if(items[+segs[i]])to.append(formula(items[+segs[i]])); }
-        else if(segs[i]) to.append(document.createTextNode(segs[i]));
+        else if(segs[i]) appendProse(to,segs[i],opts);
       }
     };
-    const lexer=src=>globalThis.marked.lexer(src,{gfm:true,breaks:false});
-    function timeTag(m) {
-      const active=typeof opts.seek==='function' && Number.isFinite(opts.until) && m.start<=opts.until;
-      const badge=tag(active?'button':'span','bv-time');
-      const label=format(m.start)+(m.end!==null?'–'+format(m.end):'');
-      badge.textContent=label;
-      if(active){
-        badge.type='button';
-        badge.title='从 '+format(m.start)+' 回放';
-        badge.setAttribute('aria-label',badge.title);
-        badge.onclick=()=>opts.seek(m.start);
-      }
-      return badge;
-    }
-    function paintMoment(to,m,depth) {
-      const row=tag('div','bv-moment');
-      const heading=tag('div','bv-moment-head');
-      heading.append(timeTag(m));
-      if(m.title){
-        const title=tag('div',m.end===null?'bv-moment-quote':'bv-moment-title');
-        const tokens=lexer(m.title);
-        draw(title,tokens[0]?.tokens||tokens,depth+1,false);
-        heading.append(title);
-      }
-      row.append(heading);
-      if(m.rest) draw(row,lexer(m.rest),depth+1,true);
-      to.append(row);
-    }
-    function draw(to,tokens,depth,blocks) {
+    function draw(to,tokens,depth) {
       if(depth>24) throw Error('嵌套层级过多');
-      for(const t of tokens||[]) {
+      for(const [i,t] of (tokens||[]).entries()) {
         if(t.type==='space' || t.type==='def') continue;
         if(t.type==='list'){
-          let list=null;
-          t.items.forEach((item,i)=>{
-            const point=moment(item.text);
-            if(point){paintMoment(to,point,depth);list=null;return;}
-            if(!list){
-              list=tag(t.ordered?'ol':'ul');
-              if(t.ordered)list.start=Number(t.start||1)+i;
-              to.append(list);
-            }
+          const list=tag(t.ordered?'ol':'ul');
+          if(t.ordered)list.start=Number(t.start??1);
+          to.append(list);
+          for(const item of t.items) {
             const li=tag('li');
             if(item.task)li.append(document.createTextNode(item.checked?'✓ ':'□ '));
-            draw(li,item.tokens,depth+1,true);
+            draw(li,item.tokens,depth+1);
             list.append(li);
-          });
+          }
           continue;
         }
         if(t.type==='table'){
@@ -163,13 +141,20 @@
             const tr=tag('tr');
             for(const cell of cells){
               const td=tag(i===0?'th':'td');
-              draw(td,cell.tokens,depth+1,false);tr.append(td);
+              draw(td,cell.tokens,depth+1);tr.append(td);
             }
             table.append(tr);
           }
           box.append(table);to.append(box);continue;
         }
-        if(t.type==='br'||t.type==='hr'){to.append(tag(t.type));continue;}
+        if(t.type==='br') {
+          // Display equations supply their own line breaks.
+          const prev=/\uE170(\d+)\uE171$/.exec(tokens[i-1]?.text||'');
+          const next=/^\uE170(\d+)\uE171/.exec(tokens[i+1]?.text||'');
+          if (!items[prev?.[1]]?.block && !items[next?.[1]]?.block) to.append(tag('br'));
+          continue;
+        }
+        if(t.type==='hr'){to.append(tag('hr'));continue;}
         if(t.type==='code'||t.type==='codespan'){
           const code=text(tag('code'),t.text);
           if(t.type==='code') { const box=tag('pre');box.append(code);to.append(box); }
@@ -180,26 +165,16 @@
           // Neither model HTML nor image URLs may run or initiate a request.
           to.append(document.createTextNode(t.text||''));continue;
         }
-        if (blocks && t.type==='paragraph' && /\n(?=[【[(（][\d:：]+[\]】）)])/.test(t.text)) {
-          // Local transcripts can contain consecutive timestamped lines.
-          for(const line of t.text.split(/\n(?=[【[(（][\d:：]+[\]】）)])/))
-            draw(to,lexer(line),depth+1,true);
-          continue;
-        }
-        if(t.type==='paragraph' || t.type==='heading'){
-          const point=blocks && moment(t.text);
-          if(point){paintMoment(to,point,depth);continue;}
-        }
         const name={paragraph:'p',strong:'strong',em:'em',del:'del',blockquote:'blockquote',
           heading:t.depth<=2?'h3':'h4'}[t.type];
         const node=name?tag(name):to;
-        if(t.tokens?.length)draw(node,t.tokens,depth+1,t.type==='blockquote');
+        if(t.tokens?.length)draw(node,t.tokens,depth+1);
         else appendText(node,t.text??t.raw??'');
         if(node!==to)to.append(node);
       }
     }
     try {
-      draw(root,lexer(source),0,true);
+      draw(root,globalThis.marked.lexer(source,{gfm:true,breaks:true}),0);
       el.replaceChildren(root);
       el.classList.add('formatted');
     } catch {

@@ -100,7 +100,7 @@
             <span id="ai-state" role="status">首次提问时验证</span>
             <button id="ai-forget" type="button" class="quiet-button">清除密钥</button>
           </div>
-          <p id="ai-hint" class="fine" role="status">密钥仅本页有效。提问时会将截图、讲课文字、笔记和对话发给 DeepSeek，按 API 用量计费。</p>
+          <p id="ai-hint" class="fine" role="status">密钥仅本页有效。提问时会将问题、画面和课堂转写发给 DeepSeek，按 API 用量计费。</p>
         </div>
         <div class="chat-scroll" id="chat-scroll">
           <div class="welcome" id="welcome">
@@ -111,8 +111,8 @@
         </div>
         <div class="chat-bottom">
           <div class="suggestions" aria-label="提问示例">
-            <button type="button" data-prompt="老师现在在讲什么？请结合当前画面和前面的讲解，用中文解释。">现在讲什么？</button>
-            <button type="button" data-prompt="从开头到现在，老师讲了哪些内容？按时间梳理。">从头回顾</button>
+            <button type="button" data-prompt="老师现在在讲什么？">现在讲什么？</button>
+            <button type="button" data-prompt="从开头到现在，老师讲了哪些内容？">从头回顾</button>
           </div>
           <form id="question-form">
             <div class="composer">
@@ -155,8 +155,9 @@
         <label>导入录像和麦克风<select id="speech-language"><option value="auto">自动识别</option><option value="zh">中文</option><option value="en">英语</option></select></label>
       </div>
       <label class="auto-capture"><input type="checkbox" id="proofread" checked>内置课优先采用随片校对稿，减少公式听写错误</label>
-      <label class="auto-capture"><input type="checkbox" id="auto-shot" checked>提问时自动截取原画和已确认的板书</label>
-      <p id="privacy">默认在本机转写。内置录像同时提供按时间校对的原声字幕。截图不含红色估计线。切换录像时清除上节课的对话和资料。</p>
+      <label class="auto-capture"><input type="checkbox" id="auto-shot" checked>提问时自动截取当前原画</label>
+      <label class="auto-capture"><input type="checkbox" id="include-history">附带之前的问答</label>
+      <p id="privacy">默认在本机转写。内置录像同时提供按时间校对的原声字幕。默认只附当前原画和截至提问时的转写。手动添加的资料会一并发送。需要连续追问时可勾选上方选项。</p>
       <p>摄像头转写需要麦克风权限，声音不会回放。外部实时页面只使用收到的字幕和笔记，无法读取跨站画面或声音。</p>
       <div class="dialog-actions"><button value="save" type="submit" class="primary-button">完成</button></div>
     </form>

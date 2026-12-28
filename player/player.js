@@ -140,10 +140,11 @@
     }
     throw Error('画面过大，请降低处理分辨率后再提问。');
   }
-  function captureQuestion(includeImage = true) {
+  function captureQuestion(includeImage = true, rawOnly = false) {
     if (seeking) throw Error('请等跳转完成后再提问。');
     if (!ready || !board?.frame) throw Error('请等课堂首帧加载完成后再提问。');
     const time = video.ended && Number.isFinite(video.duration) ? video.duration : Math.max(0,prevTime);
+    if (rawOnly) return {time, rawImage:includeImage ? freezeJpeg(raw) : undefined};
     const clean = includeImage ? cleanBoard() : null;
     const boardMatches = includeImage && currentClip.matrix ?
       visualLookup(currentClip.kind, time, rctx.getImageData(0,0,w,h).data,
